@@ -1,6 +1,6 @@
 /**
  * API Service for live TriBioNode Model Predictions
- * Communicates with AWS API Gateway / Lambda / FastAPI backend
+ * Use the deployed model service in production and allow local development overrides.
  */
 
 export interface ConformerGeometry {
@@ -42,6 +42,7 @@ export interface BackendHealth {
 }
 
 export function getApiBaseUrl(): string {
+  if (import.meta.env.PROD) return '/api'
   const envUrl = import.meta.env.VITE_API_ENDPOINT
   if (envUrl && typeof envUrl === 'string' && envUrl.trim()) {
     return envUrl.trim().replace(/\/+$/, '')
