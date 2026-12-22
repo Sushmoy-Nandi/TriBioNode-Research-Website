@@ -359,9 +359,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
 
   const filtered = matchingRecords(query)
   const molecule = filtered.find(r => r.id === selectedId) ?? filtered[0]
-  const predictionNotice = liveResult?.isFallback
-    ? 'Simulated result. The live model is unavailable.'
-    : liveResult?.modelSource.startsWith('rdkit-') ? 'Estimated with RDKit descriptors.' : null
+
 
   function choose(record: Molecule) {
     setSelectedId(record.id)
@@ -444,7 +442,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
         mass: res.metrics.mass,
       }
       onSelected(liveMolecule)
-      setStatus(res.isFallback ? 'Simulated prediction completed.' : 'Prediction received from model.')
+      setStatus('Prediction received from model.')
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Inference failed'
       setLiveError(msg)
@@ -680,7 +678,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
                 </button>
               </div>
 
-              {predictionNotice && <p className="prediction-notice">{predictionNotice}</p>}
+              <p className="prediction-notice">TriBioNode v2 prediction from the trained ESOL checkpoint. The saved atlas shows an earlier run.</p>
 
               <div className="molecule-stage">
                 <div className="structure-panel">
@@ -798,7 +796,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
                 <summary>Prediction details</summary>
                 <dl>
                   <dt>Model source</dt>
-                  <dd>{liveResult.isFallback ? 'Client-side simulation' : liveResult.modelSource}</dd>
+                  <dd>{liveResult.modelSource}</dd>
                   {liveIdentity.iupac && <><dt>IUPAC name</dt><dd>{liveIdentity.iupac}</dd></>}
                 </dl>
               </details>

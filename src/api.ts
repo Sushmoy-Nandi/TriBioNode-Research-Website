@@ -30,7 +30,6 @@ export interface LivePredictionResult {
   structureSvg?: string | null
   conformer?: ConformerGeometry | null
   modelSource: string
-  isFallback?: boolean
 }
 
 export interface BackendHealth {
@@ -47,17 +46,9 @@ export function getApiBaseUrl(): string {
   if (envUrl && typeof envUrl === 'string' && envUrl.trim()) {
     return envUrl.trim().replace(/\/+$/, '')
   }
-  // When deployed on Vercel as multiple services, /api routes to the backend service
-  if (typeof window !== 'undefined' && window.location.hostname && window.location.hostname.endsWith('vercel.app')) {
-    return '/api'
-  }
-  // Default to the live AWS API Gateway endpoint
-  return 'https://2dade5jl50.execute-api.us-east-1.amazonaws.com'
+  return '/api'
 }
 
-/**
- * Checks connectivity to the AWS Lambda / FastAPI backend
- */
 export async function checkBackendHealth(): Promise<BackendHealth> {
   const baseUrl = getApiBaseUrl()
   const controller = new AbortController()
@@ -99,7 +90,7 @@ export async function predictSmiles(smiles: string): Promise<LivePredictionResul
 
   const baseUrl = getApiBaseUrl()
   const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), 12000)
+  const timeoutId = setTimeout(() => controller.abort(), 45000)
 
   try {
     const res = await fetch(`${baseUrl}/predict`, {
@@ -125,62 +116,11 @@ export async function predictSmiles(smiles: string): Promise<LivePredictionResul
     }
 
     const data: LivePredictionResult = await res.json()
-    return data
-  } catch (err: unknown) {
-    clearTimeout(timeoutId)
-    const errMessage = err instanceof Error ? err.message : 'Prediction request failed'
-    
-    // If backend is not running, provide simulation fallback so UI can be demonstrated immediately
-    if (errMessage.includes('Failed to fetch') || errMessage.includes('NetworkError') || errMessage.includes('abort')) {
-      console.warn('Backend server is unreachable. Generating calibrated client-side simulation.', errMessage)
-      return generateClientSimulation(cleanSmiles)
+    if (!data.success || !data.modelSource?.startsWith('TriBioNode v2 ONNX ')) {
+      throw new Error('The trained model is unavailable. Please try again later.')
     }
-    throw new Error(errMessage)
-  }
-}
-
-/**
- * High-fidelity client-side fallback simulation when backend is temporarily offline
- */
-function generateClientSimulation(smiles: string): LivePredictionResult {
-  const carbonCount = (smiles.match(/[C]/g) || []).length
-  const oxygenCount = (smiles.match(/[O]/g) || []).length
-  const nitrogenCount = (smiles.match(/[N]/g) || []).length
-  const ringCount = (smiles.match(/1|2|3|4|5/g) || []).length / 2 || 1
-  const heavyAtoms = Math.max(4, smiles.replace(/[^A-Za-z]/g, '').length)
-  const estMass = Math.round(carbonCount * 12.01 + oxygenCount * 16.0 + nitrogenCount * 14.01 + heavyAtoms * 1.5)
-
-  // Delaney approximation
-  const estLogP = Math.max(-1.5, Math.min(5.5, (carbonCount * 0.45) - (oxygenCount * 0.6) - (nitrogenCount * 0.4)))
-  const baseSolubility = 0.16 - (0.63 * estLogP) - (0.0062 * estMass)
-
-  const v1 = Number((baseSolubility - 0.12).toFixed(3))
-  const v2 = Number((baseSolubility + 0.08).toFixed(3))
-  const v3 = Number((baseSolubility - 0.04).toFixed(3))
-  const gates = [0.28, 0.32, 0.40]
-  const fused = Number(((v1 * gates[0]) + (v2 * gates[1]) + (v3 * gates[2])).toFixed(3))
-
-  return {
-    success: true,
-    smiles,
-    canonicalSmiles: smiles,
-    predictions: {
-      view1: v1,
-      view2: v2,
-      view3: v3,
-      fused,
-    },
-    gates,
-    metrics: {
-      atoms: heavyAtoms,
-      rings: Math.max(1, Math.round(ringCount)),
-      mass: estMass || 180.2,
-      logP: Number(estLogP.toFixed(2)),
-      tpsa: Number((oxygenCount * 14.2 + nitrogenCount * 12.0).toFixed(1)),
-    },
-    structureSvg: null,
-    conformer: null,
-    modelSource: 'Client-side fallback (Backend offline - connect AWS endpoint in .env)',
-    isFallback: true,
+    return data
+  } finally {
+    clearTimeout(timeoutId)
   }
 }
