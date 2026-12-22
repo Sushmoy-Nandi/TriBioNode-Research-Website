@@ -63,7 +63,7 @@ function PredictionComparison({
   if (!preds) return null
 
   const refVal = referenceValue !== undefined ? referenceValue : (molecule?.target ?? preds.fused)
-  const refLbl = referenceLabel || (molecule ? 'Observed' : 'Consensus')
+  const refLbl = referenceLabel || (molecule ? 'Observed' : 'Fused')
 
   const values = [refVal, preds.view1, preds.view2, preds.view3, preds.fused]
   const min = Math.floor(Math.min(...values)) - 0.5
@@ -140,20 +140,10 @@ function PredictionComparison({
   )
 }
 
-function getUspSolubilityClass(logS: number): { label: string; classTag: string; color: string; bg: string } {
-  if (logS > 0) return { label: 'Very Soluble', classTag: 'USP > 1000 mg/mL', color: '#10b981', bg: 'rgba(16, 185, 129, 0.12)' }
-  if (logS >= -1) return { label: 'Freely Soluble', classTag: 'USP 100-1000 mg/mL', color: '#10b981', bg: 'rgba(16, 185, 129, 0.12)' }
-  if (logS >= -2) return { label: 'Soluble', classTag: 'USP 33-100 mg/mL', color: '#0ea5e9', bg: 'rgba(14, 165, 233, 0.12)' }
-  if (logS >= -3) return { label: 'Sparingly Soluble', classTag: 'USP 10-33 mg/mL', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.12)' }
-  if (logS >= -4) return { label: 'Slightly Soluble', classTag: 'USP 1-10 mg/mL', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.12)' }
-  if (logS >= -6) return { label: 'Very Slightly Soluble', classTag: 'USP 0.1-1 mg/mL', color: '#f97316', bg: 'rgba(249, 115, 22, 0.12)' }
-  return { label: 'Practically Insoluble', classTag: 'USP < 0.1 mg/mL', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.12)' }
-}
-
-function getFormattedConcentration(logS: number, mw?: number) {
+function getFormattedConcentration(logS: number, mw: number) {
   const molar = Math.pow(10, logS)
   const mM = molar * 1000
-  const mgMl = molar * (mw || 180)
+  const mgMl = molar * mw
 
   let formattedMass = ''
   if (mgMl >= 100) formattedMass = `${mgMl.toFixed(1)} mg/mL`
@@ -165,17 +155,44 @@ function getFormattedConcentration(logS: number, mw?: number) {
   return { formattedMass, formattedMolar }
 }
 
-function getDominantView(gates?: number[]) {
-  if (!gates || gates.length < 3) return { name: 'Multi-View', percent: '100', index: 2 }
-  const viewNames = ['1D Sequence', '2D Graph', '3D Geometry']
-  let maxIdx = 0
-  for (let i = 1; i < 3; i++) {
-    if ((gates[i] || 0) > (gates[maxIdx] || 0)) {
-      maxIdx = i
-    }
-  }
-  const pct = ((gates[maxIdx] || 0) * 100).toFixed(1)
-  return { name: viewNames[maxIdx], percent: pct, index: maxIdx }
+function LiveSummary({ result }: { result: LivePredictionResult }) {
+  const { predictions, gates, metrics } = result
+  const concentration = getFormattedConcentration(predictions.fused, metrics.mass)
+  const names = ['1D Sequence', '2D Graph', '3D Geometry']
+
+  return (
+    <section className="live-summary" aria-label="Live prediction summary">
+      <h4>TriBioNode final prediction</h4>
+      <div className="live-score">
+        <strong>{fmt(predictions.fused)}</strong> log₁₀(mol/L)
+      </div>
+      <p>Estimated solubility ≈ {concentration.formattedMass} ({concentration.formattedMolar})</p>
+      <table aria-label="Individual view predictions and gating weights">
+        <thead>
+          <tr>
+            <th scope="col">View</th>
+            <th scope="col">Prediction<small>log₁₀(mol/L)</small></th>
+            <th scope="col">Gating weight</th>
+          </tr>
+        </thead>
+        <tbody>
+          {research.views.slice(0, 3).map((view, i) => (
+            <tr key={view.key} style={{ '--view-color': view.color } as CSSProperties}>
+              <th scope="row">{view.label}<small>{names[i]}</small></th>
+              <td>{fmt(predictions[view.key])}</td>
+              <td>
+                {fmt(gates[i] * 100, 2)}%
+                <div className="weight-track" aria-hidden="true">
+                  <div style={{ width: `${gates[i] * 100}%` }} />
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p>Gating weights show how the model combines view features. They do not measure confidence.</p>
+    </section>
+  )
 }
 
 export interface MoleculeIdentity {
@@ -385,13 +402,19 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
     }
   }
 
-  function download(customRecord?: Molecule) {
-    const targetRecord = customRecord || molecule
-    if (!targetRecord) return
-    const url = URL.createObjectURL(new Blob([JSON.stringify(resultExport(targetRecord), null, 2)], { type: 'application/json' }))
+  function download(live?: LivePredictionResult) {
+    const data = live ? {
+      modelSource: live.modelSource,
+      smiles: live.smiles,
+      canonicalSmiles: live.canonicalSmiles,
+      unit: 'log10(mol/L)',
+      predictions: live.predictions,
+      gatingWeights: Object.fromEntries(research.views.slice(0, 3).map((v, i) => [v.key, live.gates[i]])),
+    } : resultExport(molecule)
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
     const link = document.createElement('a')
     link.href = url
-    link.download = `tribionode-${targetRecord.id}.json`
+    link.download = `tribionode-${live ? 'custom-live' : molecule.id}.json`
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     setStatus('Result exported as JSON.')
@@ -656,23 +679,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
                 </div>
                 <button
                   className="button compact secondary"
-                  onClick={() => {
-                    const customMolecule: Molecule = {
-                      id: 'custom-live',
-                      ordinal: 0,
-                      smiles: liveResult.smiles,
-                      canonicalSmiles: liveResult.canonicalSmiles,
-                      target: liveResult.predictions.fused,
-                      predictions: liveResult.predictions,
-                      gates: liveResult.gates,
-                      structure: liveResult.structureSvg || '',
-                      conformer: null,
-                      atoms: liveResult.metrics.atoms,
-                      rings: liveResult.metrics.rings,
-                      mass: liveResult.metrics.mass,
-                    }
-                    download(customMolecule)
-                  }}
+                  onClick={() => download(liveResult)}
                 >
                   Export JSON <Icon name="download" size={16} />
                 </button>
@@ -719,29 +726,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
                   </div>
                 </div>
 
-                {(() => {
-                  const dominant = getDominantView(liveResult.gates)
-                  const dominantKey = (dominant.index === 0 ? 'view1' : dominant.index === 1 ? 'view2' : 'view3') as keyof typeof liveResult.predictions
-                  const dominantPred = liveResult.predictions[dominantKey] ?? liveResult.predictions.fused
-                  const delta = Math.abs(liveResult.predictions.fused - dominantPred)
-                  const usp = getUspSolubilityClass(liveResult.predictions.fused)
-                  const conc = getFormattedConcentration(liveResult.predictions.fused, liveResult.metrics.mass)
-
-                  return (
-                    <div className="observation-card">
-                      <p className="mini-label">Predicted solubility</p>
-                      <strong>{fmt(liveResult.predictions.fused)}</strong>
-                      <span className="unit">log₁₀(mol/L)</span>
-                      <div className="observed-divider" />
-                      <p className="mini-label">Dominant View ({dominant.name})</p>
-                      <span className="fused-value">{fmt(dominantPred)}</span>
-                      <span className="error-pill">
-                        Δ Concordance {fmt(delta, 3)} log₁₀(mol/L)
-                      </span>
-                      <p className="micro">{usp.label} · Est. ~{conc.formattedMass} ({conc.formattedMolar})</p>
-                    </div>
-                  )
-                })()}
+                <LiveSummary result={liveResult} />
               </div>
 
               <div className="smiles-box">
@@ -754,44 +739,21 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
                 <code>{liveResult.smiles}</code>
               </div>
 
-              <div className="prediction-cards">
-                {research.views.map((view, i) => (
-                  <div key={view.key} style={{ '--view-color': view.color } as CSSProperties}>
-                    <p>{view.label}<span>{view.name}</span></p>
-                    <strong>{fmt(liveResult.predictions[view.key])}</strong>
-                    {i < 3 && <span className="micro">Gate: {(liveResult.gates[i] * 100).toFixed(1)}%</span>}
-                  </div>
-                ))}
-              </div>
-
               {(() => {
                 const esolMatch = research.records.find(
                   r =>
-                    r.smiles.toLowerCase() === liveResult.smiles.toLowerCase() ||
-                    r.canonicalSmiles.toLowerCase() === liveResult.canonicalSmiles.toLowerCase()
+                    r.smiles === liveResult.smiles ||
+                    r.canonicalSmiles === liveResult.canonicalSmiles
                 )
                 return (
                   <PredictionComparison
                     predictions={liveResult.predictions}
                     referenceValue={esolMatch ? esolMatch.target : liveResult.predictions.fused}
-                    referenceLabel={esolMatch ? 'Observed' : 'Consensus'}
+                    referenceLabel={esolMatch ? 'Observed' : 'Fused'}
                   />
                 )
               })()}
 
-              <div className="gating">
-                <div className="small-heading"><h4>View allocation</h4><span>Gating weights</span></div>
-                <div className="gate-track" role="img" aria-label={research.views.slice(0, 3).map((v, i) => `${v.label}: ${fmt(liveResult.gates[i] * 100, 2)} percent`).join(', ')}>
-                  {research.views.slice(0, 3).map((view, i) => (
-                    <span key={view.key} style={{ width: `${(liveResult.gates[i] || 0) * 100}%`, background: view.color }} />
-                  ))}
-                </div>
-                <div className="gate-labels">
-                  {research.views.slice(0, 3).map((view, i) => (
-                    <span key={view.key}><i style={{ background: view.color }} />{view.label}<strong>{fmt((liveResult.gates[i] || 0) * 100, 2)}%</strong></span>
-                  ))}
-                </div>
-              </div>
               <details className="prediction-details">
                 <summary>Prediction details</summary>
                 <dl>
