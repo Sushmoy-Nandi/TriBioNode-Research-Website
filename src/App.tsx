@@ -5,8 +5,8 @@ import type { Molecule } from './research'
 import ArchitectureFilm from './ArchitectureFilm'
 import Icon from './Icon'
 import MolecularStructure2D from './MolecularStructure2D'
-import { checkBackendHealth, predictSmiles } from './api'
-import type { BackendHealth, LivePredictionResult } from './api'
+import { predictSmiles } from './api'
+import type { LivePredictionResult } from './api'
 import type { Geometry } from './ConformerViewer'
 
 const ResultsCharts = lazy(() => import('./ResultsCharts'))
@@ -340,11 +340,12 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
   const [replayCount, setReplayCount] = useState(0)
 
   // Live inference state
-  const [liveSmiles, setLiveSmiles] = useState('CC(=O)Oc1ccccc1C(=O)O')
+  const [liveSmiles, setLiveSmiles] = useState('')
   const [liveLoading, setLiveLoading] = useState(false)
   const [liveError, setLiveError] = useState<string | null>(null)
   const [liveResult, setLiveResult] = useState<LivePredictionResult | null>(null)
-  const [backendHealth, setBackendHealth] = useState<BackendHealth | null>(null)
+  const liveSmilesInput = useRef<HTMLInputElement>(null)
+  const liveResults = useRef<HTMLDivElement>(null)
   const [liveIdentity, setLiveIdentity] = useState<MoleculeIdentity>({
     name: 'Aspirin',
     formula: 'C9H8O4',
@@ -353,11 +354,14 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
   })
 
   useEffect(() => {
-    checkBackendHealth().then(setBackendHealth)
-  }, [])
+    if (liveLoading) liveResults.current?.focus()
+  }, [liveLoading])
 
   const filtered = matchingRecords(query)
   const molecule = filtered.find(r => r.id === selectedId) ?? filtered[0]
+  const predictionNotice = liveResult?.isFallback
+    ? 'Simulated result. The live model is unavailable.'
+    : liveResult?.modelSource.startsWith('rdkit-') ? 'Estimated with RDKit descriptors.' : null
 
   function choose(record: Molecule) {
     setSelectedId(record.id)
@@ -401,31 +405,29 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
     choose(heroMolecule)
   }
 
-  async function runLiveInference(smilesInput?: string, sampleName?: string) {
-    const smilesToUse = (smilesInput || liveSmiles).trim()
-    if (!smilesToUse) return
+  async function runLiveInference(smilesInput = liveSmiles, sampleName?: string) {
+    const smilesToUse = smilesInput.trim()
+    if (!smilesToUse || liveLoading) return
+
+    setLiveSmiles(smilesToUse)
+    setTab('live')
     setLiveLoading(true)
     setLiveError(null)
+    setLiveResult(null)
     setStatus('Running multi-view model inference...')
-
-    // Immediately reflect known name or clicked sample name
-    const immediate = COMMON_MOLECULES[smilesToUse]
-      ? { ...COMMON_MOLECULES[smilesToUse], isKnown: true }
-      : { name: sampleName || 'Custom Molecule', isKnown: Boolean(sampleName && sampleName !== 'Custom Molecule') }
-    setLiveIdentity(immediate)
 
     try {
       const [res, resolvedId] = await Promise.all([
         predictSmiles(smilesToUse),
         resolveMoleculeIdentity(smilesToUse, sampleName)
       ])
-      setLiveResult(res)
 
       let finalIdentity = resolvedId
       if (!finalIdentity.isKnown && res.canonicalSmiles) {
         finalIdentity = await resolveMoleculeIdentity(res.canonicalSmiles, sampleName, res.canonicalSmiles)
       }
       setLiveIdentity(finalIdentity)
+      setLiveResult(res)
 
       const liveMolecule: Molecule = {
         id: `live-${Date.now()}`,
@@ -452,58 +454,80 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
     }
   }
 
-  return <section id="explorer" className="section wrap">
-    <SectionHeading title="Molecular predictions">
-      <p>Compare experimental solubility with predictions from each molecular view or run real-time model inference.</p>
-    </SectionHeading>
+  return <section id="explorer" className="section wrap" aria-labelledby="prediction-title">
+    <h2 className="prediction-title" id="prediction-title">Molecular predictions</h2>
 
-    <div className="explorer-guide" aria-label="Quick guide">
-      <div className="guide-step">
-        <span className="mini-label">01 · Saved Atlas</span>
-        <strong>Explore 113 ESOL molecules</strong>
-        <p>Search by SMILES or ID to inspect 2D/3D structures, predictions, and view-level errors.</p>
+    <form
+      className="prediction-form"
+      aria-label="Predict a molecule"
+      onSubmit={event => { event.preventDefault(); void runLiveInference() }}
+    >
+      <div className="prediction-entry">
+        <label className="search-label" htmlFor="live-smiles-input">SMILES</label>
+        <div className="live-input-row">
+          <div className="live-input-field">
+            <input
+              id="live-smiles-input"
+              ref={liveSmilesInput}
+              type="text"
+              className="live-smiles-input"
+              value={liveSmiles}
+              placeholder="e.g. CCO"
+              onChange={event => setLiveSmiles(event.target.value)}
+              autoCapitalize="none"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              readOnly={liveLoading}
+              required
+              pattern={String.raw`.*\S.*`}
+            />
+            {liveSmiles && !liveLoading && (
+              <button
+                className="clear-smiles"
+                type="button"
+                aria-label="Clear SMILES"
+                onClick={() => { setLiveSmiles(''); liveSmilesInput.current?.focus() }}
+              >
+                <Icon name="close" size={16} />
+              </button>
+            )}
+          </div>
+          <button className="button primary live-predict-btn" type="submit" disabled={liveLoading}>
+            {liveLoading ? 'Predicting…' : 'Predict'} <Arrow />
+          </button>
+        </div>
       </div>
-      <div className="guide-step">
-        <span className="mini-label">02 · Real-Time Inference</span>
-        <strong>Predict any custom SMILES</strong>
-        <p>Switch to Real-Time Model Inference to run live multi-view solubility predictions.</p>
+      <div className="live-samples" role="group" aria-label="Sample molecules">
+        <span>Try a sample</span>
+        {quickSamples.map(sample => (
+          <button
+            key={sample.name}
+            className="live-sample-chip"
+            type="button"
+            disabled={liveLoading}
+            onClick={() => void runLiveInference(sample.smiles, sample.name)}
+          >
+            {sample.name}
+          </button>
+        ))}
       </div>
-      <div className="guide-step">
-        <span className="mini-label">03 · Benchmarks &amp; Views</span>
-        <strong>Verify 16-dataset results</strong>
-        <p>Scroll to Results and Architecture to inspect cross-domain metrics and 1D/2D/3D gating.</p>
-      </div>
-    </div>
+    </form>
 
     <div className="explorer-top">
-      <div className="explorer-mode-switch" role="tablist" aria-label="Prediction mode selection">
+      <div className="explorer-mode-switch" role="group" aria-label="Prediction view">
         <button
-          role="tab"
-          aria-selected={tab === 'atlas'}
+          aria-pressed={tab === 'atlas'}
           onClick={() => setTab('atlas')}
         >
-          <Icon name="molecule" size={16} /> Saved Atlas (113 ESOL)
+          <Icon name="molecule" size={16} /> Saved atlas
         </button>
         <button
-          role="tab"
-          aria-selected={tab === 'live'}
-          onClick={() => {
-            setTab('live')
-            if (!liveResult && !liveLoading) void runLiveInference(undefined, 'Aspirin')
-          }}
+          aria-pressed={tab === 'live'}
+          onClick={() => setTab('live')}
         >
-          <Icon name="sparkles" size={16} /> Real-Time Model Inference
+          <Icon name="sparkles" size={16} /> Live results
         </button>
-      </div>
-
-      <div style={{ marginLeft: 'auto' }}>
-        {tab === 'atlas' ? (
-          <span className="subtle">Saved predictions · 113 benchmark molecules</span>
-        ) : (
-          <span className={`live-backend-badge ${backendHealth?.healthy ? 'connected' : 'fallback'}`}>
-            <i /> {backendHealth?.healthy ? (backendHealth.s3Bucket ? `Real-Time Engine · ${backendHealth.s3Bucket}` : 'Real-Time Backend Ready') : 'Multi-View Fallback Engine'}
-          </span>
-        )}
       </div>
     </div>
 
@@ -515,7 +539,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
             <label className="search-label" htmlFor="molecule-search">Find a molecule</label>
             <div className="search-field">
               <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="m15 15 5 5" stroke="currentColor" strokeWidth="1.6" /></svg>
-              <input id="molecule-search" type="search" placeholder="Search SMILES or ESOL ID" value={query} onChange={e => { const text = e.target.value; setQuery(text); setStatus(''); const matches = matchingRecords(text); const active = matches.find(r => r.id === selectedId) ?? matches[0]; if (active) onSelected(active) }} />
+              <input id="molecule-search" type="search" placeholder="SMILES or ESOL ID" value={query} onChange={e => { const text = e.target.value; setQuery(text); setStatus(''); const matches = matchingRecords(text); const active = matches.find(r => r.id === selectedId) ?? matches[0]; if (active) onSelected(active) }} />
             </div>
             <p role="status" className="micro search-count">{filtered.length} {filtered.length === 1 ? 'match' : 'matches'} in the saved evaluation</p>
             <p className="mini-label">Examples</p>
@@ -534,13 +558,10 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
               <div className="empty-state-actions">
                 <button
                   className="button primary"
-                  onClick={() => {
-                    setLiveSmiles(query)
-                    setTab('live')
-                    void runLiveInference(query)
-                  }}
+                  onClick={() => void runLiveInference(query)}
+                  disabled={liveLoading}
                 >
-                  <Icon name="sparkles" size={16} /> Predict with Live Model <Arrow />
+                  Predict this SMILES <Arrow />
                 </button>
                 <button className="button secondary" onClick={reset}>
                   Return to an example
@@ -608,56 +629,8 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
         </div>
       </div>
     ) : (
-      /* Live Inference View */
-      <div className="explorer-shell">
-        <aside className="explorer-sidebar" aria-label="Live model input">
-          <div className="sidebar-top">
-            <div className="small-heading"><h3>Custom SMILES</h3><span>Live Model</span></div>
-            <p className="micro" style={{ margin: '4px 0 12px' }}>Enter any chemical structure in SMILES format for real-time TriBioNode multi-view representation and property inference (Aqueous Solubility log₁₀(S) live instance).</p>
-            <div className="live-input-container">
-              <label className="search-label" htmlFor="live-smiles-input">SMILES String</label>
-              <div className="live-input-row">
-                <input
-                  id="live-smiles-input"
-                  type="text"
-                  className="live-smiles-input"
-                  value={liveSmiles}
-                  placeholder="e.g. CC(=O)Oc1ccccc1C(=O)O"
-                  onChange={e => setLiveSmiles(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') void runLiveInference() }}
-                />
-              </div>
-              <button
-                className="live-predict-btn"
-                disabled={liveLoading || !liveSmiles.trim()}
-                onClick={() => void runLiveInference()}
-              >
-                <Icon name="sparkles" size={16} /> {liveLoading ? 'Running Model...' : 'Run Model Inference'}
-              </button>
-            </div>
-
-            <p className="mini-label">Quick test molecules</p>
-            <div className="live-samples">
-              {quickSamples.map(sample => (
-                <button
-                  key={sample.name}
-                  className="live-sample-chip"
-                  onClick={() => {
-                    setLiveSmiles(sample.smiles)
-                    void runLiveInference(sample.smiles, sample.name)
-                  }}
-                >
-                  {sample.name}
-                </button>
-              ))}
-            </div>
-          </div>
-          <button className="reset-button" onClick={() => { setLiveSmiles('CC(=O)Oc1ccccc1C(=O)O'); void runLiveInference('CC(=O)Oc1ccccc1C(=O)O', 'Aspirin') }}>
-            <Icon name="replay" /> Reset to Aspirin
-          </button>
-        </aside>
-
-        <div className="explorer-detail" role="region" aria-label="Live inference results">
+      <div className="explorer-shell live-results-shell">
+        <div className="explorer-detail" ref={liveResults} tabIndex={-1} role="region" aria-label="Live inference results">
           {liveError && (
             <div className="live-error-box" role="alert">
               <span>{liveError}</span>
@@ -674,25 +647,14 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
 
           {liveLoading ? (
             <div className="empty-live-state">
-              <Icon name="molecule" size={36} />
-              <h3>Calculating TriBioNode Representations…</h3>
-              <p>Encoding 1D sequence tokens, 2D atom-motif graphs, and 3D spatial conformer features.</p>
+              <p>Running prediction…</p>
             </div>
           ) : liveResult ? (
             <>
-              <div className="live-source-banner">
-                <span>Model Engine: <strong>{liveResult.modelSource}</strong></span>
-                {liveResult.isFallback && <span>(Set <code>VITE_API_ENDPOINT</code> in <code>.env</code> to connect real-time endpoint)</span>}
-              </div>
-
               <div className="molecule-heading">
-                <div>
-                  <p className="mini-label">Live Inference Observation</p>
-                  <h3>
-                    {liveIdentity.name}{' '}
-                    {liveIdentity.formula && <span className="formula-tag">{liveIdentity.formula}</span>}{' '}
-                    <span>Predicted log₁₀(S) · ESOL Live Endpoint</span>
-                  </h3>
+                <div className="live-molecule-name">
+                  <h3>{liveIdentity.name}</h3>
+                  {liveIdentity.formula && <span className="formula-tag">{liveIdentity.formula}</span>}
                 </div>
                 <button
                   className="button compact secondary"
@@ -713,11 +675,12 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
                     }
                     download(customMolecule)
                   }}
-                  aria-label="Download live prediction result"
                 >
-                  Export result <Arrow down />
+                  Export JSON <Icon name="download" size={16} />
                 </button>
               </div>
+
+              {predictionNotice && <p className="prediction-notice">{predictionNotice}</p>}
 
               <div className="molecule-stage">
                 <div className="structure-panel">
@@ -746,8 +709,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
                     </VisualBoundary>
                   ) : (
                     <div style={{ padding: '36px 16px', textAlign: 'center', color: 'var(--text-2)' }}>
-                      <p>RDKit 2D/3D structure generated dynamically on server.</p>
-                      <code>{liveResult.canonicalSmiles}</code>
+                      <p>Structure unavailable.</p>
                     </div>
                   )}
 
@@ -769,9 +731,9 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
 
                   return (
                     <div className="observation-card">
-                      <p className="mini-label">Fused Prediction (TriBioNode)</p>
+                      <p className="mini-label">Predicted solubility</p>
                       <strong>{fmt(liveResult.predictions.fused)}</strong>
-                      <span className="unit">log₁₀(mol/L) · Consensus</span>
+                      <span className="unit">log₁₀(mol/L)</span>
                       <div className="observed-divider" />
                       <p className="mini-label">Dominant View ({dominant.name})</p>
                       <span className="fused-value">{fmt(dominantPred)}</span>
@@ -786,29 +748,12 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
 
               <div className="smiles-box">
                 <div className="small-heading">
-                  <span className="mini-label">Input Molecule</span>
+                  <span className="mini-label">SMILES</span>
                   <button onClick={() => copySmiles(liveResult.smiles)} className="text-button" aria-label="Copy SMILES">
-                    Copy SMILES <Icon name="copy" />
+                    Copy <Icon name="copy" />
                   </button>
                 </div>
-
-                <div className="molecule-title-wrap">
-                  <div className="resolved-molecule-name">
-                    <strong>{liveIdentity.name}</strong>
-                    {liveIdentity.formula && <span className="formula-tag">{liveIdentity.formula}</span>}
-                    {liveIdentity.isKnown && <span className="verified-pill">Identified</span>}
-                  </div>
-                  {liveIdentity.iupac && (
-                    <p className="molecule-iupac-desc">
-                      <span className="iupac-label">IUPAC:</span> {liveIdentity.iupac}
-                    </p>
-                  )}
-                </div>
-
-                <div className="smiles-code-wrap">
-                  <span className="smiles-code-label">SMILES String</span>
-                  <code>{liveResult.smiles}</code>
-                </div>
+                <code>{liveResult.smiles}</code>
               </div>
 
               <div className="prediction-cards">
@@ -816,9 +761,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
                   <div key={view.key} style={{ '--view-color': view.color } as CSSProperties}>
                     <p>{view.label}<span>{view.name}</span></p>
                     <strong>{fmt(liveResult.predictions[view.key])}</strong>
-                    <span className="micro">
-                      {i < 3 ? `Gate: ${(liveResult.gates[i] * 100).toFixed(1)}%` : 'Final fused output'}
-                    </span>
+                    {i < 3 && <span className="micro">Gate: {(liveResult.gates[i] * 100).toFixed(1)}%</span>}
                   </div>
                 ))}
               </div>
@@ -850,14 +793,19 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
                     <span key={view.key}><i style={{ background: view.color }} />{view.label}<strong>{fmt((liveResult.gates[i] || 0) * 100, 2)}%</strong></span>
                   ))}
                 </div>
-                <p className="micro">Gating weights describe multi-view routing allocations for this custom molecule.</p>
               </div>
+              <details className="prediction-details">
+                <summary>Prediction details</summary>
+                <dl>
+                  <dt>Model source</dt>
+                  <dd>{liveResult.isFallback ? 'Client-side simulation' : liveResult.modelSource}</dd>
+                  {liveIdentity.iupac && <><dt>IUPAC name</dt><dd>{liveIdentity.iupac}</dd></>}
+                </dl>
+              </details>
             </>
-          ) : (
+          ) : !liveError && (
             <div className="empty-live-state">
-              <Icon name="sparkles" size={36} />
-              <h3>Ready for Live Inference</h3>
-              <p>Type any molecule SMILES string on the left or select a sample to run predictions through the TriBioNode model.</p>
+              <p>No predictions yet.</p>
             </div>
           )}
           <p className="interaction-status" role="status">{status}</p>
@@ -919,7 +867,7 @@ export default function App() {
     <a className="skip-link" href="#main">Skip to main content</a>
     <header className={`site-header ${scrolled ? 'scrolled' : ''}`} onKeyDown={event => {
       if (event.key === 'Escape' && menuOpen) { setMenuOpen(false); menuButton.current?.focus() }
-    }}><div className="wrap header-inner"><Logo paused={logoPaused} /><button ref={menuButton} className="menu-button" aria-expanded={menuOpen} aria-controls="main-navigation" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? 'Close menu' : 'Menu'}<Icon name={menuOpen ? "close" : "menu"} /></button><nav id="main-navigation" aria-label="Main navigation" className={menuOpen ? 'is-open' : ''}>{links.map(([id, name]) => <a key={id} href={`#${id}`} aria-current={activeSection === id ? 'location' : undefined} onClick={() => setMenuOpen(false)}>{name}</a>)}</nav><a className="header-action" href="#explorer">Explore molecules <Arrow /></a></div></header>
+    }}><div className="wrap header-inner"><Logo paused={logoPaused} /><button ref={menuButton} className="menu-button" aria-expanded={menuOpen} aria-controls="main-navigation" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? 'Close menu' : 'Menu'}<Icon name={menuOpen ? "close" : "menu"} /></button><nav id="main-navigation" aria-label="Main navigation" className={menuOpen ? 'is-open' : ''}>{links.map(([id, name]) => <a key={id} href={`#${id}`} aria-current={activeSection === id ? 'location' : undefined} onClick={() => setMenuOpen(false)}>{name}</a>)}</nav><a className="header-action" href="#explorer">Predict a molecule <Arrow /></a></div></header>
     <main id="main"><ArchitectureFilm paused={logoPaused} setPaused={setLogoPaused} />
       <MoleculeExplorer onSelected={setSelectedMolecule} />
       <section id="results" className="section results-section"><div className="wrap"><SectionHeading title="Evaluation & Comprehensive Benchmarks"><p>Interactive Delaney ESOL evaluation paired with TriBioNode v2's 16-benchmark portfolio across MoleculeNet and Therapeutics Data Commons (TDC).</p></SectionHeading><VisualBoundary><Suspense fallback={<div className="chart-loading" role="status">Loading measured result charts…</div>}><ResultsCharts /></Suspense></VisualBoundary><div className="results-caption"><span className="connection-dot" /><p>ESOL · log₁₀(mol/L) · Single saved run. See evaluation notes for limitations.</p></div></div></section>
