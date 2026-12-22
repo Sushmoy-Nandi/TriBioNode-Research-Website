@@ -3377,7 +3377,7 @@ details[open] summary > span:last-child {
   gap: 4px 10px;
 }
 .prediction-notice {
-  color: var(--warn);
+  color: var(--text-2);
   font-size: var(--type-meta);
   margin-bottom: 14px;
 }
@@ -3431,6 +3431,18 @@ details[open] summary > span:last-child {
   .live-results-shell .molecule-stage {
     grid-template-columns: minmax(0, 1fr) minmax(360px, 40%);
   }
+  .live-results-shell .structure-panel {
+    justify-content: space-between;
+  }
+  .live-results-shell .structure-meta {
+    margin-top: 0;
+  }
+  .live-results-shell :is(.molecule-2d-canvas, .conformer-viewer > svg) {
+    height: clamp(300px, 30vw, 400px);
+  }
+  .live-results-shell .molecule-2d-svg {
+    max-height: 100%;
+  }
 }
 .live-summary {
   padding: clamp(14px, 2vw, 24px);
@@ -3462,6 +3474,57 @@ details[open] summary > span:last-child {
   line-height: 1.5;
   color: var(--text-body);
 }
+.molar-value {
+  white-space: nowrap;
+}
+.esol-reference {
+  padding-top: 15px;
+  margin-top: 16px;
+  border-top: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
+}
+.esol-reference dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 0 0 12px;
+}
+.esol-reference h5,
+.esol-reference dt,
+.esol-reference label {
+  font-size: 13px;
+  line-height: 1.45;
+  font-weight: 550;
+  margin: 0 0 5px;
+}
+.esol-reference dd {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.35;
+  font-weight: 550;
+}
+.esol-reference small {
+  line-height: 1.5;
+}
+.esol-reference a {
+  color: var(--accent-link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.esol-reference p + p {
+  margin-top: 4px;
+}
+.esol-reference select {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  font-size: 14px;
+  color: var(--text);
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  background: var(--surface);
+  margin: 8px 0 14px;
+}
 .live-summary table {
   width: 100%;
   border-collapse: collapse;
@@ -3482,7 +3545,7 @@ details[open] summary > span:last-child {
 }
 .live-summary th:first-child {
   text-align: left;
-  width: 35%;
+  width: 26%;
 }
 .live-summary tbody th {
   font-size: 14px;
@@ -3493,6 +3556,12 @@ details[open] summary > span:last-child {
   font-size: 12px;
   color: var(--text-2);
   font-weight: 400;
+}
+@media (max-width: 430px) {
+  .live-summary table { font-size: 13px; }
+  .live-summary thead th, .live-summary th small { font-size: 11px; }
+  .live-summary th:first-child { width: 25%; }
+  .live-summary thead th:nth-child(2) { width: 27%; }
 }
 .weight-track {
   width: 85%;

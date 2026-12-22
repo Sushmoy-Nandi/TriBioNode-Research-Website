@@ -1,18 +1,22 @@
 # TriBioNode Research Website
 
-A static research showcase built with React, TypeScript, and Vite. It contains a searchable atlas of 113 saved ESOL test observations, genuine RDKit molecular structures, an interactive 3D conformer viewer, measured result charts, an implementation-aware architecture diagram, and source downloads.
+A React and Vite research site with a FastAPI service for live ESOL predictions. It contains a searchable atlas of 113 saved ESOL test observations, genuine RDKit molecular structures, an interactive 3D conformer viewer, measured result charts, an implementation-aware architecture diagram, and source downloads.
 
 ## Run locally
 
 Use Node.js 20.19+ (20.x), 22.12+ (22.x), or a later supported version. This project was verified with Node 24.19.0 and npm 10.8.0.
 
 ```powershell
-Set-Location 'E:\Ship Studio\TriBioNode Research Website'
 npm ci
 npm run dev
 ```
 
-Open the printed URL, normally http://127.0.0.1:5173. No API keys, Python runtime, database, external fonts, or inference service are needed to run or build the website. All required prepared data and assets are included.
+Open http://127.0.0.1:5173. The atlas is static. For live inference, start the API in a second terminal with Python 3.11 in a virtual environment. Vite proxies /api to port 8000 in development.
+
+```powershell
+python -m pip install -r backend/requirements.txt
+python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
+```
 
 ## Verify and build
 
@@ -64,26 +68,27 @@ Run the checks and rebuild after refreshing the data. Source versions and checks
 ## Evidence and limitations
 
 - The published metrics come from 113 saved ESOL test observations. Sixteen datasets are catalogued in the EDA notebook; this website does not claim sixteen evaluated datasets.
-- The notebook reports an 80/10/10 Bemis–Murcko scaffold split. The original dataset is missing, so the split was not independently verified.
+- The notebook reports an 80/10/10 Bemis–Murcko scaffold split. The split reconstructed from the pinned DeepChem CSV reproduces the 113 saved test records. The original training file is unavailable for byte comparison.
 - The view-specific heads were jointly trained. They are not independent baseline models.
 - The implemented sequence model is a character-level Transformer trained from scratch, not pretrained ChemBERTa. Computed ECFP4 fingerprints are not consumed by the current model.
 - The geometric encoder uses fixed distance features. Its coordinate-update branch does not affect predictions. The notebook's best-checkpoint copy shares live parameter storage. The website documents these limits; it does not repair or retrain the model.
 - Gating weights are routing allocations, not causal explanations. A separate cross-modal pathway also contributes to the final prediction.
-- The 3D geometry is generated afresh for visualization. It is not recovered training geometry, and is not evidence of the original conformer's quality. Hydrogens are omitted from the view for clarity. Geometry loads only when requested and never produces predictions.
+- The 3D geometry is generated afresh for visualization. It is not recovered training geometry, and is not evidence of the original conformer's quality. Hydrogens are omitted from the view for clarity. The live model uses RDKit distance features. The saved atlas viewer uses separate illustrative conformers.
 - No simulated inference, uncertainty intervals, significance claims, synthetic ablations, or unsupported leaderboard scores are displayed.
 - The downloadable Markdown manuscript is an **unvalidated draft** containing unsupported tables and claims. It is intentionally labeled at the download. Relative figure links refer to the source repository and are not bundled.
 - No reference-paper PDFs are redistributed. No authors or affiliations are inferred from incomplete source information.
 
-## Static deployment
+## Live experimental comparison
 
-1. Run `npm ci`, checks, and `npm run build`.
-2. Publish **only `dist/`** to an HTTPS static host. On Netlify, Cloudflare Pages, or a comparable service, use build command `npm run build` and output directory `dist`.
-3. There are no server routes or API endpoints. `base: './'` keeps application assets relative for subdirectory hosting. Every navigation target is an in-page anchor.
-4. Once the real public domain and path are known, set absolute `og:image` and `twitter:image` URLs in `index.html`, add a canonical URL and `og:url`, and rebuild. The local preview intentionally has no invented canonical domain. The included social preview is a 1200×630 PNG, with an editable SVG source.
-5. Serve `.svg` as `image/svg+xml`, `.json` as `application/json`, and `.csv` as `text/csv`. Cache hashed `assets/` files immutably; revalidate HTML, downloads, research geometry, and drawings because their filenames are stable across snapshots.
-6. Verify the public origin, subdirectory if applicable, downloads, and social preview after deployment. No public deployment or domain has been configured in this local delivery.
+Run `python scripts/prepare_esol.py` with RDKit installed to regenerate `backend/esol.json`. Supply `--csv path/to/delaney-processed.csv` to use a local copy. The script verifies the SHA-256 of the [pinned Delaney ESOL file](https://github.com/deepchem/deepchem/blob/108af2176a5f876c2df1df922baadb02d647c826/datasets/delaney-processed.csv). It uses the measured column, never the ESOL prediction column.
 
-For self-hosting, the optional `deploy/nginx.conf` shows MIME types, compression, cache policy, and common response headers. Add the host's TLS configuration and real domain before using it. Equivalent headers may be configured in other static hosts. The app makes no runtime requests to third-party services; clipboard access works in secure contexts with a manual-copy fallback when unavailable.
+The 1,128 rows yield 1,117 canonical isomeric SMILES with RDKit 2026.09.3. The lookup runs after inference. A missing match means the dataset has no exact structure match. Where a structure has multiple records, select a source row to compare. Stereochemistry may be unresolved. The reconstructed split contains 902 training, 113 validation and 113 test rows. Training examples cannot establish generalization. Live results can differ from saved results because of input canonicalization, geometry and model version.
+
+The UI and JSON compare the selected log10(mol/L) value with each displayed model output. Concentrations in mg/mL equal 10 raised to logS times molecular mass in g/mol. The concentration gap is calculated after converting both values. See [backend documentation](backend/README.md) for the checkpoint and gate audit.
+
+## Deployment
+
+Deploy the project root with Vercel using `vercel.json`. The frontend and backend are separate services. Production sends predictions to the same origin at `/api/predict`. Check `/api/health` and the Paracetamol and Piperonal examples after release. Hosting only `dist/` omits inference. The site may query PubChem for compound names.
 
 ## Layout
 
@@ -96,4 +101,3 @@ For self-hosting, the optional `deploy/nginx.conf` shows MIME types, compression
 - `tests/website.spec.ts`: real-browser interaction, layout, and accessibility checks.
 
 The reference site informed the introduction → interactive exploration → results → explanation flow. The TriBioNode layout, copy, molecular assets, icons, favicon, and social preview were created for this project. No reference-site branding or images are shipped.
-"# TriBioNode-Research-Website"

@@ -6,7 +6,7 @@ import ArchitectureFilm from './ArchitectureFilm'
 import Icon from './Icon'
 import MolecularStructure2D from './MolecularStructure2D'
 import { predictSmiles } from './api'
-import type { LivePredictionResult } from './api'
+import type { LivePredictionResult, Measurement } from './api'
 import type { Geometry } from './ConformerViewer'
 
 const ResultsCharts = lazy(() => import('./ResultsCharts'))
@@ -140,25 +140,82 @@ function PredictionComparison({
   )
 }
 
-function getFormattedConcentration(logS: number, mw: number) {
-  const molar = Math.pow(10, logS)
-  const mM = molar * 1000
-  const mgMl = molar * mw
-
+function formatMass(mgMl: number) {
   let formattedMass = ''
   if (mgMl >= 100) formattedMass = `${mgMl.toFixed(1)} mg/mL`
   else if (mgMl >= 1) formattedMass = `${mgMl.toFixed(2)} mg/mL`
   else if (mgMl >= 0.001) formattedMass = `${(mgMl * 1000).toFixed(1)} µg/mL`
   else formattedMass = `${(mgMl * 1e6).toFixed(1)} ng/mL`
 
+  return formattedMass
+}
+
+function getFormattedConcentration(logS: number, mw: number) {
+  const molar = Math.pow(10, logS)
+  const mM = molar * 1000
+  const formattedMass = formatMass(molar * mw)
   const formattedMolar = mM >= 1 ? `${mM.toFixed(1)} mM` : `${(mM * 1000).toFixed(1)} µM`
   return { formattedMass, formattedMolar }
 }
 
-function LiveSummary({ result }: { result: LivePredictionResult }) {
+function errorsFor(result: LivePredictionResult, logS: number) {
+  return Object.fromEntries(research.views.map(({ key }) =>
+    [key, Number(fmt(Math.abs(result.predictions[key] - logS)))]
+  ))
+}
+
+function ExperimentalComparison({ result, record, onChange }: {
+  result: LivePredictionResult
+  record?: Measurement
+  onChange: (line: number) => void
+}) {
+  if (!record) return (
+    <div className="esol-reference">
+      <h5>Experimental solubility unavailable</h5>
+      <p>No matching structure in the 1,128 ESOL records. Absolute errors cannot be calculated.</p>
+    </div>
+  )
+
+  const mass = result.metrics.mass
+  const measured = 10 ** record.logS * mass
+  const predicted = 10 ** result.predictions.fused * mass
+  const error = Math.abs(record.logS - result.predictions.fused)
+  return (
+    <div className="esol-reference">
+      {result.measurements.length > 1 && (
+        <label>Multiple ESOL records match this structure. Choose a measurement.
+          <select value={record.line} onChange={event => onChange(Number(event.target.value))}>
+            {result.measurements.map(row => (
+              <option key={row.line} value={row.line}>{row.name} · {fmt(row.logS)} logS</option>
+            ))}
+          </select>
+        </label>
+      )}
+      <dl>
+        <div>
+          <dt>Experimental</dt>
+          <dd>{fmt(record.logS)}<small>≈ {formatMass(measured)}</small></dd>
+        </div>
+        <div>
+          <dt>Absolute error</dt>
+          <dd>{fmt(error)}<small>≈ {formatMass(Math.abs(measured - predicted))} gap</small></dd>
+        </div>
+      </dl>
+      <p><a href={`${result.measurementSource}#L${record.line}`} target="_blank" rel="noreferrer">ESOL · {record.name}</a></p>
+      <p>Reconstructed ESOL split · {record.split}{record.split === 'training' && ' (in-sample comparison)'}</p>
+    </div>
+  )
+}
+
+function LiveSummary({ result, record, onChange }: {
+  result: LivePredictionResult
+  record?: Measurement
+  onChange: (line: number) => void
+}) {
   const { predictions, gates, metrics } = result
   const concentration = getFormattedConcentration(predictions.fused, metrics.mass)
   const names = ['1D Sequence', '2D Graph', '3D Geometry']
+  const errors = record && errorsFor(result, record.logS)
 
   return (
     <section className="live-summary" aria-label="Live prediction summary">
@@ -166,12 +223,14 @@ function LiveSummary({ result }: { result: LivePredictionResult }) {
       <div className="live-score">
         <strong>{fmt(predictions.fused)}</strong> log₁₀(mol/L)
       </div>
-      <p>Estimated solubility ≈ {concentration.formattedMass} ({concentration.formattedMolar})</p>
+      <p>Estimated solubility ≈ {concentration.formattedMass} <span className="molar-value">({concentration.formattedMolar})</span></p>
+      <ExperimentalComparison result={result} record={record} onChange={onChange} />
       <table aria-label="Individual view predictions and gating weights">
         <thead>
           <tr>
             <th scope="col">View</th>
             <th scope="col">Prediction<small>log₁₀(mol/L)</small></th>
+            {errors && <th scope="col">Abs. error<small>log units</small></th>}
             <th scope="col">Gating weight</th>
           </tr>
         </thead>
@@ -180,6 +239,7 @@ function LiveSummary({ result }: { result: LivePredictionResult }) {
             <tr key={view.key} style={{ '--view-color': view.color } as CSSProperties}>
               <th scope="row">{view.label}<small>{names[i]}</small></th>
               <td>{fmt(predictions[view.key])}</td>
+              {errors && <td>{fmt(errors[view.key])}</td>}
               <td>
                 {fmt(gates[i] * 100, 2)}%
                 <div className="weight-track" aria-hidden="true">
@@ -203,6 +263,7 @@ export interface MoleculeIdentity {
 }
 
 const COMMON_MOLECULES: Record<string, { name: string; formula?: string; iupac?: string }> = {
+  'O=Cc1ccc2c(c1)OCO2': { name: 'Piperonal' },
   'CC(=O)Oc1ccccc1C(=O)O': {
     name: 'Aspirin',
     formula: 'C9H8O4',
@@ -343,12 +404,15 @@ const quickSamples = [
   { name: 'Aspirin', smiles: 'CC(=O)Oc1ccccc1C(=O)O' },
   { name: 'Paracetamol', smiles: 'CC(=O)Nc1ccc(O)cc1' },
   { name: 'Caffeine', smiles: 'Cn1cnc2c1c(=O)n(c(=O)n2C)C' },
+  { name: 'Piperonal', smiles: 'O=Cc1ccc2c(c1)OCO2' },
   { name: 'Ibuprofen', smiles: 'CC(C)Cc1ccc(cc1)C(C)C(=O)O' },
   { name: 'Penicillin G', smiles: 'CC1(C(N2C(S1)C(C2=O)NC(=O)Cc3ccccc3)C(=O)O)C' },
   { name: 'Atorvastatin', smiles: 'CC(C)c1c(C(=O)Nc2ccccc2)c(c(-c3ccc(F)cc3)n1CC[C@@H](O)C[C@@H](O)CC(=O)O)-c4ccccc4' },
 ]
 
-function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => void }) {
+type Selection = Molecule | (LivePredictionResult & { name: string; record?: Measurement })
+
+function MoleculeExplorer({ onSelected }: { onSelected: (record: Selection) => void }) {
   const [tab, setTab] = useState<'atlas' | 'live'>('atlas')
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState(heroMolecule.id)
@@ -361,6 +425,8 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
   const [liveLoading, setLiveLoading] = useState(false)
   const [liveError, setLiveError] = useState<string | null>(null)
   const [liveResult, setLiveResult] = useState<LivePredictionResult | null>(null)
+  const [measurementLine, setMeasurementLine] = useState<number>()
+  const liveRecord = liveResult?.measurements.find(row => row.line === measurementLine) ?? liveResult?.measurements[0]
   const liveSmilesInput = useRef<HTMLInputElement>(null)
   const liveResults = useRef<HTMLDivElement>(null)
   const [liveIdentity, setLiveIdentity] = useState<MoleculeIdentity>({
@@ -378,11 +444,18 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
   const molecule = filtered.find(r => r.id === selectedId) ?? filtered[0]
 
 
+  useEffect(() => {
+    if (tab === 'live' && liveResult) {
+      onSelected({ ...liveResult, name: liveIdentity.name, record: liveRecord })
+    } else if (tab === 'atlas' && molecule) {
+      onSelected(molecule)
+    }
+  }, [liveIdentity.name, liveRecord, liveResult, molecule, onSelected, tab])
+
   function choose(record: Molecule) {
     setSelectedId(record.id)
     setStatus('')
     setReplayCount(c => c + 1)
-    onSelected(record)
   }
 
   function example(id: string) {
@@ -409,6 +482,12 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
       canonicalSmiles: live.canonicalSmiles,
       unit: 'log10(mol/L)',
       predictions: live.predictions,
+      experimental: liveRecord?.logS ?? null,
+      absoluteErrors: liveRecord ? errorsFor(live, liveRecord.logS) : null,
+      selectedLine: liveRecord?.line ?? null,
+      measurements: live.measurements,
+      measurementSource: live.measurementSource,
+      splitMethod: 'Reconstructed ESOL scaffold split',
       gatingWeights: Object.fromEntries(research.views.slice(0, 3).map((v, i) => [v.key, live.gates[i]])),
     } : resultExport(molecule)
     const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
@@ -450,21 +529,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
       setLiveIdentity(finalIdentity)
       setLiveResult(res)
 
-      const liveMolecule: Molecule = {
-        id: `live-${Date.now()}`,
-        ordinal: 0,
-        smiles: res.smiles,
-        canonicalSmiles: res.canonicalSmiles,
-        target: res.predictions.fused,
-        predictions: res.predictions,
-        gates: res.gates,
-        structure: res.structureSvg || '',
-        conformer: null,
-        atoms: res.metrics.atoms,
-        rings: res.metrics.rings,
-        mass: res.metrics.mass,
-      }
-      onSelected(liveMolecule)
+      setMeasurementLine(undefined)
       setStatus('Prediction received from model.')
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Inference failed'
@@ -560,7 +625,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
             <label className="search-label" htmlFor="molecule-search">Find a molecule</label>
             <div className="search-field">
               <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="m15 15 5 5" stroke="currentColor" strokeWidth="1.6" /></svg>
-              <input id="molecule-search" type="search" placeholder="SMILES or ESOL ID" value={query} onChange={e => { const text = e.target.value; setQuery(text); setStatus(''); const matches = matchingRecords(text); const active = matches.find(r => r.id === selectedId) ?? matches[0]; if (active) onSelected(active) }} />
+              <input id="molecule-search" type="search" placeholder="SMILES or ESOL ID" value={query} onChange={e => { setQuery(e.target.value); setStatus('') }} />
             </div>
             <p role="status" className="micro search-count">{filtered.length} {filtered.length === 1 ? 'match' : 'matches'} in the saved evaluation</p>
             <p className="mini-label">Examples</p>
@@ -685,7 +750,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
                 </button>
               </div>
 
-              <p className="prediction-notice">TriBioNode v2 prediction from the trained ESOL checkpoint. The saved atlas shows an earlier run.</p>
+              <p className="prediction-notice">Live ESOL model · The saved atlas shows an earlier run.</p>
 
               <div className="molecule-stage">
                 <div className="structure-panel">
@@ -720,13 +785,13 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
 
                   <div className="structure-meta">
                     <span>{liveResult.metrics.atoms} heavy atoms</span>
-                    <span>{liveResult.metrics.rings} rings</span>
+                    <span>{liveResult.metrics.rings} {liveResult.metrics.rings === 1 ? 'ring' : 'rings'}</span>
                     <span>{fmt(liveResult.metrics.mass, 2)} g/mol</span>
                     {liveResult.metrics.logP !== undefined && <span>LogP: {liveResult.metrics.logP}</span>}
                   </div>
                 </div>
 
-                <LiveSummary result={liveResult} />
+                <LiveSummary result={liveResult} record={liveRecord} onChange={setMeasurementLine} />
               </div>
 
               <div className="smiles-box">
@@ -739,20 +804,11 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Molecule) => vo
                 <code>{liveResult.smiles}</code>
               </div>
 
-              {(() => {
-                const esolMatch = research.records.find(
-                  r =>
-                    r.smiles === liveResult.smiles ||
-                    r.canonicalSmiles === liveResult.canonicalSmiles
-                )
-                return (
-                  <PredictionComparison
-                    predictions={liveResult.predictions}
-                    referenceValue={esolMatch ? esolMatch.target : liveResult.predictions.fused}
-                    referenceLabel={esolMatch ? 'Observed' : 'Fused'}
-                  />
-                )
-              })()}
+              <PredictionComparison
+                predictions={liveResult.predictions}
+                referenceValue={liveRecord?.logS ?? liveResult.predictions.fused}
+                referenceLabel={liveRecord ? 'Experimental' : 'Fused'}
+              />
 
               <details className="prediction-details">
                 <summary>Prediction details</summary>
@@ -781,11 +837,13 @@ const architectureNotes = [
   { title: 'The molecule as spatial relationships', input: 'Conformer distance features', detail: 'Atom features and fixed RBF distances encode geometry. The coordinate-update branch does not affect predictions.', representation: '3D', symbol: 'geometry', annotation: 'Distance-based geometric encoder' },
 ]
 
-function Architecture({ molecule }: { molecule: Molecule }) {
+function Architecture({ molecule }: { molecule: Selection }) {
+  const target = 'target' in molecule ? molecule.target : molecule.record?.logS
+  const name = 'ordinal' in molecule ? label(molecule) : molecule.name
   const [selected, setSelected] = useState(0)
   const note = architectureNotes[selected]
   const view = research.views[selected]
-  return <section id="architecture" className="section wrap"><SectionHeading title="Model architecture"><p>Select a representation to inspect its encoder and saved prediction.</p></SectionHeading><div className="architecture-grid"><div className="architecture-diagram"><p className="mini-label diagram-caption">Implemented model flow</p><div className="encoder-row">{architectureNotes.map((item, i) => <button key={item.representation} aria-pressed={i === selected} onClick={() => setSelected(i)} style={{ '--view-color': research.views[i].color } as CSSProperties}><span className="encoder-number">0{i + 1} / {item.representation}</span><span className="encoder-symbol" aria-hidden="true">{item.symbol === "molecule" || item.symbol === "geometry" ? <Icon name={item.symbol} size={30} /> : item.symbol}</span><strong>{research.views[i].name}</strong><span>{item.annotation}</span></button>)}</div><div className="flow-connectors" aria-hidden="true"><span /><span /><span /></div><div className="contrastive-strip"><span className="connection-dot" />Contrastive alignment <span className="micro">shared training objective</span></div><div className="flow-down" aria-hidden="true"><Arrow down /></div><div className="fusion-row"><div>Dynamic view gating<span>Weighted representation</span></div><span aria-hidden="true">+</span><div>Cross-modal Transformer<span>Interactions between views</span></div></div><div className="flow-down" aria-hidden="true"><Arrow down /></div><div className="output-node">Fused property prediction <span>log solubility</span><Arrow /></div></div><div className="architecture-note" style={{ '--view-color': view.color } as CSSProperties}><p className="mini-label">View {selected + 1} / {note.representation} representation</p><h3>{note.title}</h3><p>{note.detail}</p><div className="input-label"><span className="mini-label">Input</span><span>{note.input}</span></div><div className="architecture-prediction"><p>Selected explorer molecule <strong>{label(molecule)}</strong></p><span>{fmt(molecule.predictions[view.key])}<small>log₁₀(mol/L)</small></span><p className="micro">View-specific prediction · Experimental {fmt(molecule.target)}</p></div></div></div><p className="footnote">All four prediction heads are jointly trained; this is a within-model comparison.</p></section>
+  return <section id="architecture" className="section wrap"><SectionHeading title="Model architecture"><p>Select a representation to inspect its encoder and prediction.</p></SectionHeading><div className="architecture-grid"><div className="architecture-diagram"><p className="mini-label diagram-caption">Implemented model flow</p><div className="encoder-row">{architectureNotes.map((item, i) => <button key={item.representation} aria-pressed={i === selected} onClick={() => setSelected(i)} style={{ '--view-color': research.views[i].color } as CSSProperties}><span className="encoder-number">0{i + 1} / {item.representation}</span><span className="encoder-symbol" aria-hidden="true">{item.symbol === "molecule" || item.symbol === "geometry" ? <Icon name={item.symbol} size={30} /> : item.symbol}</span><strong>{research.views[i].name}</strong><span>{item.annotation}</span></button>)}</div><div className="flow-connectors" aria-hidden="true"><span /><span /><span /></div><div className="contrastive-strip"><span className="connection-dot" />Contrastive alignment <span className="micro">shared training objective</span></div><div className="flow-down" aria-hidden="true"><Arrow down /></div><div className="fusion-row"><div>Dynamic view gating<span>Weighted representation</span></div><span aria-hidden="true">+</span><div>Cross-modal Transformer<span>Interactions between views</span></div></div><div className="flow-down" aria-hidden="true"><Arrow down /></div><div className="output-node">Fused property prediction <span>log solubility</span><Arrow /></div></div><div className="architecture-note" style={{ '--view-color': view.color } as CSSProperties}><p className="mini-label">View {selected + 1} / {note.representation} representation</p><h3>{note.title}</h3><p>{note.detail}</p><div className="input-label"><span className="mini-label">Input</span><span>{note.input}</span></div><div className="architecture-prediction"><p>Selected explorer molecule <strong>{name}</strong></p><span>{fmt(molecule.predictions[view.key])}<small>log₁₀(mol/L)</small></span><p className="micro">View-specific prediction · Experimental {target === undefined ? 'unavailable' : fmt(target)}</p></div></div></div><p className="footnote">All four prediction heads are jointly trained; this is a within-model comparison.</p></section>
 }
 
 function ResearchResources() {
@@ -794,7 +852,7 @@ function ResearchResources() {
     { name: 'Evaluation summary', detail: 'Four prediction heads · RMSE, MAE, R² · CSV', path: 'views_evaluation_summary.csv', tag: 'Measured' },
     { name: 'Source provenance', detail: 'Revision, SHA-256 checksums, and preparation method · JSON', path: 'provenance.json', tag: 'Traceable' },
   ]
-  return <section id="research" className="section research-section"><div className="wrap"><SectionHeading title="Research resources"><p>Source artifacts, evaluation protocol and implementation notes.</p></SectionHeading><div className="research-grid"><article className="research-story"><p className="mini-label">The research question</p><h3>Multi-view molecular learning</h3><p>TriBioNode v2 unites molecular sequence tokens, hierarchical atom–motif graphs, and 3D spatial conformer features. The exploratory notebook covers 16 datasets. The saved evaluation covers ESOL.</p><p>The fused head has the lowest RMSE among the jointly trained heads in this saved ESOL run. Broader performance claims require further evaluation.</p></article><article className="evidence-card"><p className="mini-label">How to read these results</p><h3>Evaluation notes</h3><ul><li><strong>Evaluation protocol</strong><span>Reported 80/10/10 Bemis–Murcko scaffold split; not independently verified.</span></li><li><strong>A single saved run</strong><span>One saved run with {research.meta.sampleCount} observations; no seed variability or calibrated uncertainty established.</span></li><li><strong>Implementation limits</strong><span>Checkpoint storage is shared and coordinate updates do not affect predictions. Correct these before re-evaluation.</span></li><li><strong>Proposed work versus measured work</strong><span>Only the saved ESOL predictions support the measured metrics shown here.</span></li></ul></article></div><div className="resources-heading"><h3>Source downloads</h3><span className="mini-label">Download & reproduce</span></div><div className="resource-list">{resources.map(r => <a key={r.path} className="resource-link" href={asset(`downloads/${r.path}`)} download><span className="resource-icon" aria-hidden="true"><Icon name="download" size={22} /></span><span><strong>{r.name}</strong><small>{r.detail}</small></span><span className="resource-tag">{r.tag}</span><Arrow /></a>)}</div><details className="additional-resources"><summary>View-specific CSVs & manuscript draft <Icon name="plus" /></summary><div><p className="micro">Unvalidated manuscript draft. Additional tables and claims are not established by this saved evaluation; figure links refer to the source repository.</p><div className="download-chips">{research.views.slice(0, 3).map((v, i) => <a key={v.key} href={asset(`downloads/view${i + 1}_predictions_and_metrics.csv`)} download>{v.label} predictions <Icon name="download" /></a>)}<a href={asset('downloads/manuscript-draft.md')} download>Unvalidated manuscript draft <Icon name="download" /></a><a href={asset('downloads/TriBioNode_v2_Easy_English.pdf')} download>Easy English draft (PDF)</a><a href={asset('downloads/README.txt')} download>Artifact notes <Icon name="download" /></a></div></div></details><div className="provenance-line"><span className="status-badge"><span />Checked against saved artifacts</span><span>Source revision <code>{research.meta.sourceRevision?.slice(0, 7) ?? 'unavailable'}</code> · Molecular drawings: RDKit {research.meta.rdkitVersion}</span></div></div></section>
+  return <section id="research" className="section research-section"><div className="wrap"><SectionHeading title="Research resources"><p>Source artifacts, evaluation protocol and implementation notes.</p></SectionHeading><div className="research-grid"><article className="research-story"><p className="mini-label">The research question</p><h3>Multi-view molecular learning</h3><p>TriBioNode v2 unites molecular sequence tokens, hierarchical atom–motif graphs, and 3D spatial conformer features. The exploratory notebook covers 16 datasets. The saved evaluation covers ESOL.</p><p>The fused head has the lowest RMSE among the jointly trained heads in this saved ESOL run. Broader performance claims require further evaluation.</p></article><article className="evidence-card"><p className="mini-label">How to read these results</p><h3>Evaluation notes</h3><ul><li><strong>Evaluation protocol</strong><span>The reconstructed 80/10/10 scaffold split matches all 113 saved test structures and measurements.</span></li><li><strong>A single saved run</strong><span>One saved run with {research.meta.sampleCount} observations; no seed variability or calibrated uncertainty established.</span></li><li><strong>Implementation limits</strong><span>Checkpoint storage is shared and coordinate updates do not affect predictions. Correct these before re-evaluation.</span></li><li><strong>Proposed work versus measured work</strong><span>Only the saved ESOL predictions support the measured metrics shown here.</span></li></ul></article></div><div className="resources-heading"><h3>Source downloads</h3><span className="mini-label">Download & reproduce</span></div><div className="resource-list">{resources.map(r => <a key={r.path} className="resource-link" href={asset(`downloads/${r.path}`)} download><span className="resource-icon" aria-hidden="true"><Icon name="download" size={22} /></span><span><strong>{r.name}</strong><small>{r.detail}</small></span><span className="resource-tag">{r.tag}</span><Arrow /></a>)}</div><details className="additional-resources"><summary>View-specific CSVs & manuscript draft <Icon name="plus" /></summary><div><p className="micro">Unvalidated manuscript draft. Additional tables and claims are not established by this saved evaluation; figure links refer to the source repository.</p><div className="download-chips">{research.views.slice(0, 3).map((v, i) => <a key={v.key} href={asset(`downloads/view${i + 1}_predictions_and_metrics.csv`)} download>{v.label} predictions <Icon name="download" /></a>)}<a href={asset('downloads/manuscript-draft.md')} download>Unvalidated manuscript draft <Icon name="download" /></a><a href={asset('downloads/TriBioNode_v2_Easy_English.pdf')} download>Easy English draft (PDF)</a><a href={asset('downloads/README.txt')} download>Artifact notes <Icon name="download" /></a></div></div></details><div className="provenance-line"><span className="status-badge"><span />Checked against saved artifacts</span><span>Source revision <code>{research.meta.sourceRevision?.slice(0, 7) ?? 'unavailable'}</code> · Molecular drawings: RDKit {research.meta.rdkitVersion}</span></div></div></section>
 }
 
 export default function App() {
@@ -821,7 +879,7 @@ export default function App() {
     document.querySelectorAll('main section[id]').forEach(section => observer.observe(section))
     return () => { observer.disconnect(); window.removeEventListener('scroll', onScroll) }
   }, [])
-  const [selectedMolecule, setSelectedMolecule] = useState(heroMolecule)
+  const [selectedMolecule, setSelectedMolecule] = useState<Selection>(heroMolecule)
   const links = [['overview', 'Overview'], ['explorer', 'Molecules'], ['results', 'Results'], ['architecture', 'Architecture'], ['research', 'Resources']]
   return <>
     <a className="skip-link" href="#main">Skip to main content</a>

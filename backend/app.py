@@ -1,3 +1,4 @@
+import json
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -25,6 +26,8 @@ session = ort.InferenceSession(str(Path(__file__).with_name('model.onnx')), opti
 checkpoint = session.get_modelmeta().custom_metadata_map['checkpoint']
 source = 'TriBioNode v2 ONNX ' + checkpoint[:12]
 features = MolecularFeaturizer()
+esol = json.loads(Path(__file__).with_name("esol.json").read_bytes())
+esol_url = f"https://github.com/deepchem/deepchem/blob/{esol['revision']}/datasets/delaney-processed.csv"
 
 
 @app.get("/")
@@ -40,6 +43,13 @@ class PredictRequest(BaseModel):
     smiles: str = Field(..., max_length=512, example="CC(=O)Oc1ccccc1C(=O)O", description="Valid SMILES sequence")
 
 
+class Measurement(BaseModel):
+    name: str
+    logS: float
+    split: str
+    line: int
+
+
 class PredictResponse(BaseModel):
     success: bool
     smiles: str
@@ -50,6 +60,8 @@ class PredictResponse(BaseModel):
     structureSvg: Optional[str] = None
     conformer: Optional[Dict[str, Any]] = None
     modelSource: str
+    measurements: List[Measurement]
+    measurementSource: str
 
 
 def generate_structure_svg(mol) -> Optional[str]:
@@ -124,7 +136,9 @@ def predict(request: PredictRequest):
         },
         structureSvg=svg,
         conformer=conformer,
-        modelSource=source
+        modelSource=source,
+        measurements=esol["records"].get(canonical_smiles, []),
+        measurementSource=esol_url,
     )
 
 

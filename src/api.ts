@@ -9,7 +9,16 @@ export interface ConformerGeometry {
   method: string
 }
 
+export interface Measurement {
+  name: string
+  logS: number
+  split: 'training' | 'validation' | 'test'
+  line: number
+}
+
 export interface LivePredictionResult {
+  measurements: Measurement[]
+  measurementSource: string
   success: boolean
   smiles: string
   canonicalSmiles: string
@@ -119,6 +128,9 @@ export async function predictSmiles(smiles: string): Promise<LivePredictionResul
     const data: LivePredictionResult = await res.json()
     if (!data.success || !data.modelSource?.startsWith('TriBioNode v2 ONNX ')) {
       throw new Error('The trained model is unavailable. Please try again later.')
+    }
+    if (!Array.isArray(data.measurements) || !data.measurements.every(row => Number.isFinite(row.logS))) {
+      throw new Error('Could not verify the experimental reference. Please retry.')
     }
     return data
   } finally {
