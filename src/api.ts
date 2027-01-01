@@ -12,7 +12,6 @@ export interface ConformerGeometry {
 export interface Measurement {
   name: string
   logS: number
-  split: 'training' | 'validation' | 'test'
   line: number
 }
 
@@ -22,11 +21,12 @@ export interface LivePredictionResult {
   success: boolean
   smiles: string
   canonicalSmiles: string
-  predictions: {
-    view1: number
-    view2: number
-    view3: number
-    fused: number
+  predictions: { fused: number }
+  geometryStatus: string
+  endpoints: {
+    regression: Record<string, number>
+    binary: Record<string, number>
+    category: { name: string; label: string; probabilities: Record<string, number> }
   }
   gates: number[]
   metrics: {
@@ -126,7 +126,13 @@ export async function predictSmiles(smiles: string): Promise<LivePredictionResul
     }
 
     const data: LivePredictionResult = await res.json()
-    if (!data.success || !data.modelSource?.startsWith('TriBioNode v2 ONNX ')) {
+    if (!data.success || !data.modelSource?.startsWith('TriBioNode Unified ONNX ')
+        || !Number.isFinite(data.predictions?.fused)
+        || data.predictions.fused !== data.endpoints?.regression?.ESOL_measured_logS
+        || data.gates?.length !== 3 || !data.gates.every(Number.isFinite)
+        || Object.keys(data.endpoints?.binary ?? {}).length !== 47
+        || Object.keys(data.endpoints?.regression ?? {}).length !== 38
+        || Object.keys(data.endpoints?.category?.probabilities ?? {}).length !== 3) {
       throw new Error('The trained model is unavailable. Please try again later.')
     }
     if (!Array.isArray(data.measurements) || !data.measurements.every(row => Number.isFinite(row.logS))) {

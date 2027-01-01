@@ -3381,6 +3381,54 @@ details[open] summary > span:last-child {
   font-size: var(--type-meta);
   margin-bottom: 14px;
 }
+.geometry-note {
+  margin: 0;
+  text-align: center;
+  padding: 6px 14px;
+  font-size: 12px;
+  color: var(--text-body);
+}
+.structure-actions button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+.unified-endpoints {
+  background: var(--bg);
+  padding: 3px 18px;
+  border-radius: var(--r-card);
+  margin: 0 0 16px;
+}
+.unified-endpoints summary {
+  cursor: pointer;
+  color: var(--accent-link);
+  font-size: 15px;
+  padding-block: 14px;
+  font-weight: 550;
+}
+.unified-endpoints p {
+  font-size: 13px;
+  color: var(--text-body);
+}
+.unified-endpoints details {
+  border-top: 1px solid var(--hairline);
+}
+.unified-endpoints details summary {
+  color: var(--text);
+  font-size: 14px;
+}
+.unified-endpoints :is(th, td) {
+  border-top: 1px solid var(--hairline);
+  text-align: right;
+  padding: 9px 0;
+  font-variant-numeric: tabular-nums;
+}
+.unified-endpoints th:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding-right: 10px;
+  font-weight: 450;
+  color: var(--text-body);
+}
 .prediction-details {
   margin-top: 12px;
   color: var(--text-body);
@@ -3545,7 +3593,7 @@ details[open] summary > span:last-child {
 }
 .live-summary th:first-child {
   text-align: left;
-  width: 26%;
+  width: 46%;
 }
 .live-summary tbody th {
   font-size: 14px;
@@ -3561,7 +3609,7 @@ details[open] summary > span:last-child {
   .live-summary table { font-size: 13px; }
   .live-summary thead th, .live-summary th small { font-size: 11px; }
   .live-summary th:first-child { width: 25%; }
-  .live-summary thead th:nth-child(2) { width: 27%; }
+
 }
 .weight-track {
   width: 85%;

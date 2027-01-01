@@ -48,23 +48,10 @@ function Gating({ molecule }: { molecule: Molecule }) {
   return <div className="gating"><div className="small-heading"><h4>View allocation</h4><span>Gating weights</span></div><div className="gate-track" role="img" aria-label={research.views.slice(0, 3).map((v, i) => `${v.label}: ${fmt(molecule.gates[i] * 100, 2)} percent`).join(', ')}>{research.views.slice(0, 3).map((view, i) => <span key={view.key} style={{ width: `${molecule.gates[i] * 100}%`, background: view.color }} />)}</div><div className="gate-labels">{research.views.slice(0, 3).map((view, i) => <span key={view.key}><i style={{ background: view.color }} />{view.label}<strong>{fmt(molecule.gates[i] * 100, 2)}%</strong></span>)}</div><p className="micro">Gating weights describe routing, not causal importance.</p></div>
 }
 
-function PredictionComparison({
-  molecule,
-  predictions,
-  referenceValue,
-  referenceLabel,
-}: {
-  molecule?: Molecule
-  predictions?: { view1: number; view2: number; view3: number; fused: number }
-  referenceValue?: number
-  referenceLabel?: string
-}) {
-  const preds = predictions || molecule?.predictions
-  if (!preds) return null
-
-  const refVal = referenceValue !== undefined ? referenceValue : (molecule?.target ?? preds.fused)
-  const refLbl = referenceLabel || (molecule ? 'Observed' : 'Fused')
-
+function PredictionComparison({ molecule }: { molecule: Molecule }) {
+  const preds = molecule.predictions
+  const refVal = molecule.target
+  const refLbl = 'Observed'
   const values = [refVal, preds.view1, preds.view2, preds.view3, preds.fused]
   const min = Math.floor(Math.min(...values)) - 0.5
   const max = Math.ceil(Math.max(...values)) + 0.5
@@ -158,10 +145,34 @@ function getFormattedConcentration(logS: number, mw: number) {
   return { formattedMass, formattedMolar }
 }
 
-function errorsFor(result: LivePredictionResult, logS: number) {
-  return Object.fromEntries(research.views.map(({ key }) =>
-    [key, Number(fmt(Math.abs(result.predictions[key] - logS)))]
-  ))
+function EndpointResults({ endpoints }: Pick<LivePredictionResult, 'endpoints'>) {
+  const groups = [
+    { title: 'Continuous predictions', values: endpoints.regression, probability: false },
+    { title: 'Binary probabilities', values: endpoints.binary, probability: true },
+    { title: `HIV activity category · ${endpoints.category.label}`, values: endpoints.category.probabilities, probability: true },
+  ]
+  return (
+    <details className="unified-endpoints">
+      <summary>All 88 model outputs</summary>
+      <p>38 regression values on their original dataset scales, 47 binary probabilities and 3 class probabilities. Research estimates only. Probabilities are uncalibrated.</p>
+      {groups.map(group => (
+        <details key={group.title}>
+          <summary>{group.title}</summary>
+          <table aria-label={group.title}>
+            <thead><tr><th scope="col">Endpoint</th><th scope="col">{group.probability ? 'Probability' : 'Value'}</th></tr></thead>
+            <tbody>
+              {Object.entries(group.values).map(([key, value]) => (
+                <tr key={key}>
+                  <th scope="row">{key}</th>
+                  <td>{group.probability ? `${fmt(100 * value, 3)}%` : Number(value.toPrecision(6)).toString()}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      ))}
+    </details>
+  )
 }
 
 function ExperimentalComparison({ result, record, onChange }: {
@@ -202,7 +213,7 @@ function ExperimentalComparison({ result, record, onChange }: {
         </div>
       </dl>
       <p><a href={`${result.measurementSource}#L${record.line}`} target="_blank" rel="noreferrer">ESOL · {record.name}</a></p>
-      <p>Reconstructed ESOL split · {record.split}{record.split === 'training' && ' (in-sample comparison)'}</p>
+      <p>The exported model was trained on all eligible rows. This comparison may include training data.</p>
     </div>
   )
 }
@@ -215,22 +226,19 @@ function LiveSummary({ result, record, onChange }: {
   const { predictions, gates, metrics } = result
   const concentration = getFormattedConcentration(predictions.fused, metrics.mass)
   const names = ['1D Sequence', '2D Graph', '3D Geometry']
-  const errors = record && errorsFor(result, record.logS)
 
   return (
     <section className="live-summary" aria-label="Live prediction summary">
-      <h4>TriBioNode final prediction</h4>
+      <h4>TriBioNode Unified · ESOL</h4>
       <div className="live-score">
         <strong>{fmt(predictions.fused)}</strong> log₁₀(mol/L)
       </div>
       <p>Estimated solubility ≈ {concentration.formattedMass} <span className="molar-value">({concentration.formattedMolar})</span></p>
       <ExperimentalComparison result={result} record={record} onChange={onChange} />
-      <table aria-label="Individual view predictions and gating weights">
+      <table aria-label="Unified view gating weights">
         <thead>
           <tr>
             <th scope="col">View</th>
-            <th scope="col">Prediction<small>log₁₀(mol/L)</small></th>
-            {errors && <th scope="col">Abs. error<small>log units</small></th>}
             <th scope="col">Gating weight</th>
           </tr>
         </thead>
@@ -238,8 +246,6 @@ function LiveSummary({ result, record, onChange }: {
           {research.views.slice(0, 3).map((view, i) => (
             <tr key={view.key} style={{ '--view-color': view.color } as CSSProperties}>
               <th scope="row">{view.label}<small>{names[i]}</small></th>
-              <td>{fmt(predictions[view.key])}</td>
-              {errors && <td>{fmt(errors[view.key])}</td>}
               <td>
                 {fmt(gates[i] * 100, 2)}%
                 <div className="weight-track" aria-hidden="true">
@@ -250,7 +256,7 @@ function LiveSummary({ result, record, onChange }: {
           ))}
         </tbody>
       </table>
-      <p>Gating weights show how the model combines view features. They do not measure confidence.</p>
+      <p>Weights show how the model combines views after cross-attention. Each property has a single joint prediction.</p>
     </section>
   )
 }
@@ -482,12 +488,14 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Selection) => v
       canonicalSmiles: live.canonicalSmiles,
       unit: 'log10(mol/L)',
       predictions: live.predictions,
+      endpoints: live.endpoints,
+      geometryStatus: live.geometryStatus,
       experimental: liveRecord?.logS ?? null,
-      absoluteErrors: liveRecord ? errorsFor(live, liveRecord.logS) : null,
+      absoluteErrors: liveRecord ? { fused: Math.abs(live.predictions.fused - liveRecord.logS) } : null,
       selectedLine: liveRecord?.line ?? null,
       measurements: live.measurements,
       measurementSource: live.measurementSource,
-      splitMethod: 'Reconstructed ESOL scaffold split',
+      evaluationNote: 'Final checkpoint fitted on all eligible rows. ESOL comparison may overlap training.',
       gatingWeights: Object.fromEntries(research.views.slice(0, 3).map((v, i) => [v.key, live.gates[i]])),
     } : resultExport(molecule)
     const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
@@ -527,6 +535,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Selection) => v
         finalIdentity = await resolveMoleculeIdentity(res.canonicalSmiles, sampleName, res.canonicalSmiles)
       }
       setLiveIdentity(finalIdentity)
+      if (!res.conformer) setDimension('2d')
       setLiveResult(res)
 
       setMeasurementLine(undefined)
@@ -750,7 +759,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Selection) => v
                 </button>
               </div>
 
-              <p className="prediction-notice">Live ESOL model · The saved atlas shows an earlier run.</p>
+              <p className="prediction-notice">TriBioNode Unified · 86 targets across 16 datasets. Saved atlas shows the earlier ESOL model.</p>
 
               <div className="molecule-stage">
                 <div className="structure-panel">
@@ -759,7 +768,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Selection) => v
                     <div className="structure-actions">
                       <div className="segmented" role="group" aria-label="Structure display">
                         <button aria-pressed={dimension === '2d'} onClick={() => setDimension('2d')}>2D</button>
-                        <button aria-pressed={dimension === '3d'} onClick={() => setDimension('3d')}>3D</button>
+                        <button disabled={!liveResult.conformer} aria-pressed={dimension === '3d'} onClick={() => setDimension('3d')}>3D</button>
                       </div>
                     </div>
                   </div>
@@ -783,6 +792,11 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Selection) => v
                     </div>
                   )}
 
+                  {liveResult.geometryStatus !== 'converged' && (
+                    <p className="geometry-note">{liveResult.conformer
+                      ? 'Approximate 3D geometry · MMFF94 reached its iteration limit.'
+                      : '3D unavailable · Only sequence and graph features were used.'}</p>
+                  )}
                   <div className="structure-meta">
                     <span>{liveResult.metrics.atoms} heavy atoms</span>
                     <span>{liveResult.metrics.rings} {liveResult.metrics.rings === 1 ? 'ring' : 'rings'}</span>
@@ -793,6 +807,7 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Selection) => v
 
                 <LiveSummary result={liveResult} record={liveRecord} onChange={setMeasurementLine} />
               </div>
+              <EndpointResults endpoints={liveResult.endpoints} />
 
               <div className="smiles-box">
                 <div className="small-heading">
@@ -804,17 +819,13 @@ function MoleculeExplorer({ onSelected }: { onSelected: (record: Selection) => v
                 <code>{liveResult.smiles}</code>
               </div>
 
-              <PredictionComparison
-                predictions={liveResult.predictions}
-                referenceValue={liveRecord?.logS ?? liveResult.predictions.fused}
-                referenceLabel={liveRecord ? 'Experimental' : 'Fused'}
-              />
-
               <details className="prediction-details">
                 <summary>Prediction details</summary>
                 <dl>
                   <dt>Model source</dt>
                   <dd>{liveResult.modelSource}</dd>
+                  <dt>Geometry</dt>
+                  <dd>{liveResult.geometryStatus.replaceAll('_', ' ')}</dd>
                   {liveIdentity.iupac && <><dt>IUPAC name</dt><dd>{liveIdentity.iupac}</dd></>}
                 </dl>
               </details>
@@ -841,9 +852,15 @@ function Architecture({ molecule }: { molecule: Selection }) {
   const target = 'target' in molecule ? molecule.target : molecule.record?.logS
   const name = 'ordinal' in molecule ? label(molecule) : molecule.name
   const [selected, setSelected] = useState(0)
-  const note = architectureNotes[selected]
+  const live = 'endpoints' in molecule
+  const notes = live ? [
+    { ...architectureNotes[0], annotation: 'Frozen ChemBERTa', detail: 'The sequence encoder pools token representations from ChemBERTa and projects them to the shared feature space.' },
+    { ...architectureNotes[1], annotation: 'Atom and motif graph', detail: 'Bond-weighted atom messages are pooled into BRICS fragments. A Transformer relates the fragments to one another.' },
+    { ...architectureNotes[2], annotation: 'Spatial encoder', detail: 'The model refines coordinates and encodes local distances. When coordinates are unavailable the fusion layer masks this view.' },
+  ] : architectureNotes
+  const note = notes[selected]
   const view = research.views[selected]
-  return <section id="architecture" className="section wrap"><SectionHeading title="Model architecture"><p>Select a representation to inspect its encoder and prediction.</p></SectionHeading><div className="architecture-grid"><div className="architecture-diagram"><p className="mini-label diagram-caption">Implemented model flow</p><div className="encoder-row">{architectureNotes.map((item, i) => <button key={item.representation} aria-pressed={i === selected} onClick={() => setSelected(i)} style={{ '--view-color': research.views[i].color } as CSSProperties}><span className="encoder-number">0{i + 1} / {item.representation}</span><span className="encoder-symbol" aria-hidden="true">{item.symbol === "molecule" || item.symbol === "geometry" ? <Icon name={item.symbol} size={30} /> : item.symbol}</span><strong>{research.views[i].name}</strong><span>{item.annotation}</span></button>)}</div><div className="flow-connectors" aria-hidden="true"><span /><span /><span /></div><div className="contrastive-strip"><span className="connection-dot" />Contrastive alignment <span className="micro">shared training objective</span></div><div className="flow-down" aria-hidden="true"><Arrow down /></div><div className="fusion-row"><div>Dynamic view gating<span>Weighted representation</span></div><span aria-hidden="true">+</span><div>Cross-modal Transformer<span>Interactions between views</span></div></div><div className="flow-down" aria-hidden="true"><Arrow down /></div><div className="output-node">Fused property prediction <span>log solubility</span><Arrow /></div></div><div className="architecture-note" style={{ '--view-color': view.color } as CSSProperties}><p className="mini-label">View {selected + 1} / {note.representation} representation</p><h3>{note.title}</h3><p>{note.detail}</p><div className="input-label"><span className="mini-label">Input</span><span>{note.input}</span></div><div className="architecture-prediction"><p>Selected explorer molecule <strong>{name}</strong></p><span>{fmt(molecule.predictions[view.key])}<small>log₁₀(mol/L)</small></span><p className="micro">View-specific prediction · Experimental {target === undefined ? 'unavailable' : fmt(target)}</p></div></div></div><p className="footnote">All four prediction heads are jointly trained; this is a within-model comparison.</p></section>
+  return <section id="architecture" className="section wrap"><SectionHeading title="Model architecture"><p>Select a view to inspect {live ? 'the unified encoder and its routing weight' : 'the saved ESOL model and its view prediction'}.</p></SectionHeading><div className="architecture-grid"><div className="architecture-diagram"><p className="mini-label diagram-caption">{live ? 'TriBioNode Unified' : 'Saved ESOL model'}</p><div className="encoder-row">{notes.map((item, i) => <button key={item.representation} aria-pressed={i === selected} onClick={() => setSelected(i)} style={{ '--view-color': research.views[i].color } as CSSProperties}><span className="encoder-number">0{i + 1} / {item.representation}</span><span className="encoder-symbol" aria-hidden="true">{item.symbol === "molecule" || item.symbol === "geometry" ? <Icon name={item.symbol} size={30} /> : item.symbol}</span><strong>{research.views[i].name}</strong><span>{item.annotation}</span></button>)}</div><div className="flow-connectors" aria-hidden="true"><span /><span /><span /></div>{live ? <><div className="contrastive-strip">Cross-modal attention</div><div className="flow-down" aria-hidden="true"><Arrow down /></div><div className="fusion-row"><div>View gating<span>Available views only</span></div><Arrow /><div>Residual predictor<span>86 targets</span></div></div><div className="flow-down" aria-hidden="true"><Arrow down /></div><div className="output-node">Unified output <span>88 values</span></div></> : <><div className="contrastive-strip"><span className="connection-dot" />Contrastive alignment <span className="micro">shared training objective</span></div><div className="flow-down" aria-hidden="true"><Arrow down /></div><div className="fusion-row"><div>Dynamic view gating<span>Weighted representation</span></div><span aria-hidden="true">+</span><div>Cross-modal Transformer<span>Interactions between views</span></div></div><div className="flow-down" aria-hidden="true"><Arrow down /></div><div className="output-node">Fused property prediction <span>log solubility</span><Arrow /></div></>}</div><div className="architecture-note" style={{ '--view-color': view.color } as CSSProperties}><p className="mini-label">View {selected + 1} / {note.representation} representation</p><h3>{note.title}</h3><p>{note.detail}</p><div className="input-label"><span className="mini-label">Input</span><span>{note.input}</span></div><div className="architecture-prediction"><p>Selected explorer molecule <strong>{name}</strong></p><span>{live ? `${fmt(molecule.gates[selected]*100,2)}%` : fmt(molecule.predictions[view.key])}<small>{live ? 'gating weight' : 'log₁₀(mol/L)'}</small></span><p className="micro">{live ? `Joint ESOL ${fmt(molecule.predictions.fused)}` : 'View-specific prediction'} · Experimental {target === undefined ? 'unavailable' : fmt(target)}</p></div></div></div><p className="footnote">{live ? 'The unified checkpoint outputs one joint prediction per endpoint. Routing weights do not measure confidence.' : 'All four prediction heads were jointly trained for this saved ESOL run.'}</p></section>
 }
 
 function ResearchResources() {
@@ -852,7 +869,7 @@ function ResearchResources() {
     { name: 'Evaluation summary', detail: 'Four prediction heads · RMSE, MAE, R² · CSV', path: 'views_evaluation_summary.csv', tag: 'Measured' },
     { name: 'Source provenance', detail: 'Revision, SHA-256 checksums, and preparation method · JSON', path: 'provenance.json', tag: 'Traceable' },
   ]
-  return <section id="research" className="section research-section"><div className="wrap"><SectionHeading title="Research resources"><p>Source artifacts, evaluation protocol and implementation notes.</p></SectionHeading><div className="research-grid"><article className="research-story"><p className="mini-label">The research question</p><h3>Multi-view molecular learning</h3><p>TriBioNode v2 unites molecular sequence tokens, hierarchical atom–motif graphs, and 3D spatial conformer features. The exploratory notebook covers 16 datasets. The saved evaluation covers ESOL.</p><p>The fused head has the lowest RMSE among the jointly trained heads in this saved ESOL run. Broader performance claims require further evaluation.</p></article><article className="evidence-card"><p className="mini-label">How to read these results</p><h3>Evaluation notes</h3><ul><li><strong>Evaluation protocol</strong><span>The reconstructed 80/10/10 scaffold split matches all 113 saved test structures and measurements.</span></li><li><strong>A single saved run</strong><span>One saved run with {research.meta.sampleCount} observations; no seed variability or calibrated uncertainty established.</span></li><li><strong>Implementation limits</strong><span>Checkpoint storage is shared and coordinate updates do not affect predictions. Correct these before re-evaluation.</span></li><li><strong>Proposed work versus measured work</strong><span>Only the saved ESOL predictions support the measured metrics shown here.</span></li></ul></article></div><div className="resources-heading"><h3>Source downloads</h3><span className="mini-label">Download & reproduce</span></div><div className="resource-list">{resources.map(r => <a key={r.path} className="resource-link" href={asset(`downloads/${r.path}`)} download><span className="resource-icon" aria-hidden="true"><Icon name="download" size={22} /></span><span><strong>{r.name}</strong><small>{r.detail}</small></span><span className="resource-tag">{r.tag}</span><Arrow /></a>)}</div><details className="additional-resources"><summary>View-specific CSVs & manuscript draft <Icon name="plus" /></summary><div><p className="micro">Unvalidated manuscript draft. Additional tables and claims are not established by this saved evaluation; figure links refer to the source repository.</p><div className="download-chips">{research.views.slice(0, 3).map((v, i) => <a key={v.key} href={asset(`downloads/view${i + 1}_predictions_and_metrics.csv`)} download>{v.label} predictions <Icon name="download" /></a>)}<a href={asset('downloads/manuscript-draft.md')} download>Unvalidated manuscript draft <Icon name="download" /></a><a href={asset('downloads/TriBioNode_v2_Easy_English.pdf')} download>Easy English draft (PDF)</a><a href={asset('downloads/README.txt')} download>Artifact notes <Icon name="download" /></a></div></div></details><div className="provenance-line"><span className="status-badge"><span />Checked against saved artifacts</span><span>Source revision <code>{research.meta.sourceRevision?.slice(0, 7) ?? 'unavailable'}</code> · Molecular drawings: RDKit {research.meta.rdkitVersion}</span></div></div></section>
+  return <section id="research" className="section research-section"><div className="wrap"><SectionHeading title="Research resources"><p>Downloads and evaluation notes for the earlier ESOL model.</p></SectionHeading><div className="research-grid"><article className="research-story"><p className="mini-label">The research question</p><h3>Multi-view molecular learning</h3><p>TriBioNode v2 unites molecular sequence tokens, hierarchical atom–motif graphs, and 3D spatial conformer features. The exploratory notebook covers 16 datasets. The saved evaluation covers ESOL.</p><p>The fused head has the lowest RMSE among the jointly trained heads in this saved ESOL run. Broader performance claims require further evaluation.</p></article><article className="evidence-card"><p className="mini-label">How to read these results</p><h3>Evaluation notes</h3><ul><li><strong>Evaluation protocol</strong><span>The reconstructed 80/10/10 scaffold split matches all 113 saved test structures and measurements.</span></li><li><strong>A single saved run</strong><span>One saved run with {research.meta.sampleCount} observations; no seed variability or calibrated uncertainty established.</span></li><li><strong>Implementation limits</strong><span>Checkpoint storage is shared and coordinate updates do not affect predictions. Correct these before re-evaluation.</span></li><li><strong>Proposed work versus measured work</strong><span>Only the saved ESOL predictions support the measured metrics shown here.</span></li></ul></article></div><div className="resources-heading"><h3>Source downloads</h3><span className="mini-label">Download & reproduce</span></div><div className="resource-list">{resources.map(r => <a key={r.path} className="resource-link" href={asset(`downloads/${r.path}`)} download><span className="resource-icon" aria-hidden="true"><Icon name="download" size={22} /></span><span><strong>{r.name}</strong><small>{r.detail}</small></span><span className="resource-tag">{r.tag}</span><Arrow /></a>)}</div><details className="additional-resources"><summary>View-specific CSVs & manuscript draft <Icon name="plus" /></summary><div><p className="micro">Unvalidated manuscript draft. Additional tables and claims are not established by this saved evaluation; figure links refer to the source repository.</p><div className="download-chips">{research.views.slice(0, 3).map((v, i) => <a key={v.key} href={asset(`downloads/view${i + 1}_predictions_and_metrics.csv`)} download>{v.label} predictions <Icon name="download" /></a>)}<a href={asset('downloads/manuscript-draft.md')} download>Unvalidated manuscript draft <Icon name="download" /></a><a href={asset('downloads/TriBioNode_v2_Easy_English.pdf')} download>Easy English draft (PDF)</a><a href={asset('downloads/README.txt')} download>Artifact notes <Icon name="download" /></a></div></div></details><div className="provenance-line"><span className="status-badge"><span />Checked against saved artifacts</span><span>Source revision <code>{research.meta.sourceRevision?.slice(0, 7) ?? 'unavailable'}</code> · Molecular drawings: RDKit {research.meta.rdkitVersion}</span></div></div></section>
 }
 
 export default function App() {
@@ -888,7 +905,7 @@ export default function App() {
     }}><div className="wrap header-inner"><Logo paused={logoPaused} /><button ref={menuButton} className="menu-button" aria-expanded={menuOpen} aria-controls="main-navigation" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? 'Close menu' : 'Menu'}<Icon name={menuOpen ? "close" : "menu"} /></button><nav id="main-navigation" aria-label="Main navigation" className={menuOpen ? 'is-open' : ''}>{links.map(([id, name]) => <a key={id} href={`#${id}`} aria-current={activeSection === id ? 'location' : undefined} onClick={() => setMenuOpen(false)}>{name}</a>)}</nav><a className="header-action" href="#explorer">Predict a molecule <Arrow /></a></div></header>
     <main id="main"><ArchitectureFilm paused={logoPaused} setPaused={setLogoPaused} />
       <MoleculeExplorer onSelected={setSelectedMolecule} />
-      <section id="results" className="section results-section"><div className="wrap"><SectionHeading title="Evaluation & Comprehensive Benchmarks"><p>Interactive Delaney ESOL evaluation paired with TriBioNode v2's 16-benchmark portfolio across MoleculeNet and Therapeutics Data Commons (TDC).</p></SectionHeading><VisualBoundary><Suspense fallback={<div className="chart-loading" role="status">Loading measured result charts…</div>}><ResultsCharts /></Suspense></VisualBoundary><div className="results-caption"><span className="connection-dot" /><p>ESOL · log₁₀(mol/L) · Single saved run. See evaluation notes for limitations.</p></div></div></section>
+      <section id="results" className="section results-section"><div className="wrap"><SectionHeading title="Evaluation & Comprehensive Benchmarks"><p>Historical results for the earlier ESOL model. These scores do not evaluate the live Unified checkpoint.</p></SectionHeading><VisualBoundary><Suspense fallback={<div className="chart-loading" role="status">Loading measured result charts…</div>}><ResultsCharts /></Suspense></VisualBoundary><div className="results-caption"><span className="connection-dot" /><p>ESOL · log₁₀(mol/L) · Single saved run. See evaluation notes for limitations.</p></div></div></section>
       <Architecture molecule={selectedMolecule} />
       <ResearchResources />
     </main><footer className="site-footer"><div className="wrap footer-main"><div><Logo paused={logoPaused} /><p>Multi-view molecular property prediction.</p></div><div><span className="mini-label">Explore</span><a href="#explorer">Molecules</a><a href="#results">Measured results</a><a href="#architecture">Model architecture</a></div><div><span className="mini-label">Research snapshot</span><p>Delaney ESOL · {research.meta.sampleCount} test observations<br />For research and education.</p><a href={asset('downloads/provenance.json')} download>Download provenance <Icon name="download" /></a></div></div><div className="wrap footer-bottom"><span>TriBioNode / Molecular Research</span><a href="#overview">Back to top <Icon name="up" /></a></div></footer>

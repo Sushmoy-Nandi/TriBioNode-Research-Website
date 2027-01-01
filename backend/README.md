@@ -1,14 +1,33 @@
-# TriBioNode ESOL inference
+# TriBioNode Unified inference
 
-Run from backend with Python 3.11. Install with `pip install -r requirements.txt` and start with `uvicorn app:app`. Vercel routes /api to this service. For separate local development, proxy /api to port 8000.
+From the website root, use Python 3.11 and install `backend/requirements.txt`. Run `python -m uvicorn backend.app:app --port 8000` after preparing the assets below. Vite forwards `/api` to this port in development.
 
-POST /api/predict accepts JSON such as `{"smiles":"CCO"}`. GET /api/health reports the source checkpoint SHA-256. The API canonicalizes SMILES, computes RDKit features and runs the exported network on CPU. Outputs are predicted log10 mol/L and learned routing weights. The fused head uses both gated and cross-modal features. Errors never trigger synthetic predictions.
+`POST /api/predict` accepts one molecule, for example `{"smiles":"CCO"}`. Use the input order for inference and the canonical isomeric SMILES for experimental lookup. The API returns 47 binary probabilities, 38 regression values and three probabilities for one categorical target. The ESOL value is exposed as `predictions.fused` and `endpoints.regression.ESOL_measured_logS`. The three gates control feature routing. This checkpoint has no separate per-view ESOL heads. When conformer generation fails, the model masks the geometry view and reports its status.
 
-To rebuild model.onnx from model.pt, install CPU torch 2.6.0 and onnx in the same environment, then run `python export_model.py`. This checks all four predictions and gates against PyTorch on four molecules. Keep training dependencies out of the production environment.
+`GET /api/health` returns the checkpoint digest. Both ONNX files must match the schema's checkpoint identifier. The original checkpoint SHA-256 is `ab1bb9364013c539e0f94024dc8d01cb7df32b7a99b10ded459188cbce66510f`.
 
-The saved atlas is an earlier evaluation. Canonicalization and regenerated conformers can change predictions. Comparing the original 113 ESOL strings to the training repository CSVs yielded a maximum absolute fused difference of 0.063 log units (rounded up). These are research estimates.
+## Prepare a release
 
-## Frozen checkpoint gate audit
+Use [ADD_thesis at 3ccc104](https://github.com/fksifat/ADD_thesis/tree/3ccc104716ebb3ea1410ecd59b6b5929a0af78b1), including `unified/` and `outputs/unified/example_predictions.csv`. Keep the original checkpoint outside the website. Use a separate Python environment for export and parity checks. From the website root run these commands with your local paths.
+
+```powershell
+python -m pip install -r backend/requirements.txt
+python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install transformers==4.57.6 pandas onnx==1.24.0
+$research = 'C:\path\to\ADD_thesis'
+$checkpoint = 'C:\path\to\TriBioNode_unified.pt'
+python scripts/export_unified.py $research $checkpoint
+python scripts/check_unified.py $research $checkpoint
+python scripts/prepare_drawing.py
+```
+
+The exporter checks the digest and writes `backend/unified_language.onnx`, `backend/unified_model.onnx` and `backend/unified_schema.json`. The parity check runs 129 inputs against PyTorch, including the eight published examples and cases without usable geometry. It also compares the examples to the research CSV. This checks numerical equivalence. It cannot establish accuracy on unseen molecules.
+
+For Vercel Linux x86-64, the last command extracts the drawing libraries and notices to `backend/drawing_libs/` from checksum-pinned Debian packages. Local Windows development can skip this command. The generated assets stay outside Git. Deploy via Vercel CLI from the prepared directory. Check the production health digest and make a real prediction after promotion. A fresh Git checkout needs asset preparation before deployment.
+
+## Historical ESOL gate audit
+
+The following experiment concerns the earlier model in the saved atlas.
 
 From the repository root with CPU PyTorch and NumPy installed, run `python scripts/audit_gates.py path/to/ADD_thesis/outputs`. The script checks SMILES, targets, stored features, routing weights and all four heads against the original CSV and NPZ exports before changing the gating calculation.
 

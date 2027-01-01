@@ -1,6 +1,6 @@
 # TriBioNode Research Website
 
-A React and Vite research site with a FastAPI service for live ESOL predictions. It contains a searchable atlas of 113 saved ESOL test observations, genuine RDKit molecular structures, an interactive 3D conformer viewer, measured result charts, an implementation-aware architecture diagram, and source downloads.
+The live FastAPI service runs TriBioNode Unified across 86 targets from 16 datasets. The React and Vite site shows ESOL solubility, three routing weights and all 88 numeric outputs. The saved atlas and its metrics describe an earlier model. It contains a searchable atlas of 113 saved ESOL test observations, genuine RDKit molecular structures, an interactive 3D conformer viewer, measured result charts, an implementation-aware architecture diagram, and source downloads.
 
 ## Run locally
 
@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Open http://127.0.0.1:5173. The atlas is static. For live inference, start the API in a second terminal with Python 3.11 in a virtual environment. Vite proxies /api to port 8000 in development.
+Open http://127.0.0.1:5173. The atlas is static. For live inference, [prepare the Unified assets](backend/README.md#prepare-a-release) once, then start the API in a second terminal with Python 3.11 in a virtual environment. Vite proxies /api to port 8000 in development.
 
 ```powershell
 python -m pip install -r backend/requirements.txt
@@ -65,7 +65,7 @@ Examples are selected deterministically: minimum fused absolute error, maximum f
 
 Run the checks and rebuild after refreshing the data. Source versions and checksums establish artifact lineage; a Git revision alone does not establish a clean source checkout. If the evaluation set changes, explicitly update and review the snapshot checks rather than relaxing them silently.
 
-## Evidence and limitations
+## Saved atlas evidence and limitations
 
 - The published metrics come from 113 saved ESOL test observations. Sixteen datasets are catalogued in the EDA notebook; this website does not claim sixteen evaluated datasets.
 - The notebook reports an 80/10/10 Bemis–Murcko scaffold split. The split reconstructed from the pinned DeepChem CSV reproduces the 113 saved test records. The original training file is unavailable for byte comparison.
@@ -82,13 +82,13 @@ Run the checks and rebuild after refreshing the data. Source versions and checks
 
 Run `python scripts/prepare_esol.py` with RDKit installed to regenerate `backend/esol.json`. Supply `--csv path/to/delaney-processed.csv` to use a local copy. The script verifies the SHA-256 of the [pinned Delaney ESOL file](https://github.com/deepchem/deepchem/blob/108af2176a5f876c2df1df922baadb02d647c826/datasets/delaney-processed.csv). It uses the measured column, never the ESOL prediction column.
 
-The 1,128 rows yield 1,117 canonical isomeric SMILES with RDKit 2026.09.3. The lookup runs after inference. A missing match means the dataset has no exact structure match. Where a structure has multiple records, select a source row to compare. Stereochemistry may be unresolved. The reconstructed split contains 902 training, 113 validation and 113 test rows. Training examples cannot establish generalization. Live results can differ from saved results because of input canonicalization, geometry and model version.
+The 1,128 rows yield 1,117 canonical isomeric SMILES with RDKit 2026.09.3. The lookup runs after inference. A missing match means the dataset has no exact structure match. Where a structure has multiple records, select a source row to compare. Stereochemistry may be unresolved. The final Unified checkpoint was fitted on all eligible rows. An ESOL comparison may overlap training. The earlier atlas split does not apply to this checkpoint. The live model uses the submitted SMILES order, so alternative strings for the same compound can produce different estimates.
 
-The UI and JSON compare the selected log10(mol/L) value with each displayed model output. Concentrations in mg/mL equal 10 raised to logS times molecular mass in g/mol. The concentration gap is calculated after converting both values. See [backend documentation](backend/README.md) for the checkpoint and gate audit.
+The UI and JSON compare the selected log10(mol/L) value with the Unified ESOL prediction. Concentrations in mg/mL equal 10 raised to logS times molecular mass in g/mol. The concentration gap is calculated after converting both values. See [backend documentation](backend/README.md) for the checkpoint and gate audit.
 
 ## Deployment
 
-Deploy the project root with Vercel using `vercel.json`. The frontend and backend are separate services. Production sends predictions to the same origin at `/api/predict`. Check `/api/health` and the Paracetamol and Piperonal examples after release. Hosting only `dist/` omits inference. The site may query PubChem for compound names.
+Run the [release preparation](backend/README.md#prepare-a-release) first. Deploy the prepared project root with the Vercel CLI using `vercel.json`. The frontend and backend are separate services. Production sends predictions to the same origin at `/api/predict`. Check `/api/health` and the Paracetamol and Piperonal examples after release. Hosting only `dist/` omits inference. The site may query PubChem for compound names.
 
 ## Layout
 
