@@ -1,5 +1,6 @@
 """CPU inference for TriBioNode Unified. Input SMILES order follows unified.predict."""
 import json
+import os
 from pathlib import Path
 import re
 
@@ -13,10 +14,24 @@ SCHEMA = json.loads((BASE / 'unified_schema.json').read_bytes())
 TOKEN = re.compile(r"\[[^\]]+\]|Br|Cl|%\d\d|.")
 
 
+def model_source(name):
+    key = os.environ.get("TRIBIONODE_MODEL_KEY")
+    if not key:
+        # The owner can run a local export without access to production secrets.
+        path = BASE / name
+        if path.is_file() and not os.environ.get("VERCEL"):
+            return str(path)
+        raise RuntimeError("Set TRIBIONODE_MODEL_KEY or export the Unified checkpoint locally.")
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    payload = (BASE / (name + ".enc")).read_bytes()
+    context = (SCHEMA["checkpoint"] + "/" + name).encode()
+    return AESGCM(bytes.fromhex(key)).decrypt(payload[:12], payload[12:], context)
+
+
 def load(name):
     options = ort.SessionOptions()
     options.intra_op_num_threads = 1
-    session = ort.InferenceSession(str(BASE / name), options, providers=['CPUExecutionProvider'])
+    session = ort.InferenceSession(model_source(name), options, providers=['CPUExecutionProvider'])
     if session.get_modelmeta().custom_metadata_map['checkpoint'] != SCHEMA['checkpoint']:
         raise ValueError("Mixed unified model versions")
     return session

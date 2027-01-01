@@ -11,5 +11,3 @@ backend/venv/
 .vercel/
 *.pt
 backend/unified_*.onnx
-backend/unified_schema.json
-backend/drawing_libs/

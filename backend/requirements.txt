@@ -5,3 +5,4 @@ mangum>=0.17
 rdkit==2026.9.1
 numpy>=1.26
 onnxruntime>=1.20,<2
+cryptography>=46,<51

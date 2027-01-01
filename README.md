@@ -88,7 +88,7 @@ The UI and JSON compare the selected log10(mol/L) value with the Unified ESOL pr
 
 ## Deployment
 
-Run the [release preparation](backend/README.md#prepare-a-release) first. Deploy the prepared project root with the Vercel CLI using `vercel.json`. The frontend and backend are separate services. Production sends predictions to the same origin at `/api/predict`. Check `/api/health` and the Paracetamol and Piperonal examples after release. Hosting only `dist/` omits inference. The site may query PubChem for compound names.
+Deploy the repository root using `vercel.json`. Vercel production uses the [encrypted Unified model and a server-side key](backend/README.md#production-deployment). The frontend and backend are separate services. Production sends predictions to the same origin at `/api/predict`. Check `/api/health` and the Paracetamol and Piperonal examples after release. Hosting only `dist/` omits inference. The site may query PubChem for compound names.
 
 ## Layout
 

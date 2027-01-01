@@ -1,0 +1,3 @@
+backend/*.onnx.enc binary
+backend/drawing_libs/*.so.* binary
+backend/drawing_libs/*.copyright -text -diff

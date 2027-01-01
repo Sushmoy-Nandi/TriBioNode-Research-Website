@@ -23,7 +23,15 @@ python scripts/prepare_drawing.py
 
 The exporter checks the digest and writes `backend/unified_language.onnx`, `backend/unified_model.onnx` and `backend/unified_schema.json`. The parity check runs 129 inputs against PyTorch, including the eight published examples and cases without usable geometry. It also compares the examples to the research CSV. This checks numerical equivalence. It cannot establish accuracy on unseen molecules.
 
-For Vercel Linux x86-64, the last command extracts the drawing libraries and notices to `backend/drawing_libs/` from checksum-pinned Debian packages. Local Windows development can skip this command. The generated assets stay outside Git. Deploy via Vercel CLI from the prepared directory. Check the production health digest and make a real prediction after promotion. A fresh Git checkout needs asset preparation before deployment.
+The last command rebuilds the committed Linux x86-64 drawing libraries and notices from checksum-pinned Debian packages. Skip it for local Windows development.
+
+## Production deployment
+
+Git contains the schema, drawing libraries and two encrypted ONNX files. Vercel production supplies `TRIBIONODE_MODEL_KEY` as a sensitive server variable. The API authenticates and decrypts both graphs in memory and checks their checkpoint IDs. Neither the raw checkpoint nor the plaintext Unified exports belong in Git. A production build from this commit needs no manual export.
+
+To run locally without the production key, export the original checkpoint as above. A preview without the key cannot serve live inference. Never expose the key through a Vite variable or a preview of untrusted code.
+
+For a future release, validate the replacement with the reference code, update its pinned digest, and use `python scripts/seal_unified.py` with a new 32-byte random secret supplied as hexadecimal via `TRIBIONODE_MODEL_KEY`. Keep the key in a secret manager and set the matching sensitive production variable when releasing the new files. Test the protected production build before switching traffic. Verify `/api/health` and `/api/predict` after promotion.
 
 ## Historical ESOL gate audit
 
