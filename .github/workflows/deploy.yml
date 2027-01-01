@@ -1,0 +1,43 @@
+name: Deploy TriBioNode
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: tribionode-production
+  cancel-in-progress: false
+
+jobs:
+  production:
+    if: github.repository == 'Sushmoy-Nandi/TriBioNode-Research-Website'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+      VERCEL_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the encrypted Unified release
+        run: sha256sum --check scripts/unified.sha256
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install Vercel CLI
+        run: npm install --global vercel@69.12.0 --no-audit --no-fund
+      - name: Authenticate this push with Vercel
+        uses: vercel/authenticate-cli-action@1d60c0e74a487523ecfe0345df7d8045e187d70a # v1.0.0
+        with:
+          team: ${{ vars.VERCEL_ORG_ID }}
+          audience: https://github.com/Sushmoy-Nandi
+      - name: Deploy to production
+        run: vercel deploy --prod --yes --env "TRIBIONODE_RELEASE=$GITHUB_SHA" --meta "unifiedCommit=$GITHUB_SHA"
+      - name: Verify the live commit, checkpoint and prediction
+        run: python3 scripts/check_production.py "$GITHUB_SHA"

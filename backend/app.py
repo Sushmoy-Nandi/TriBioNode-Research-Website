@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -38,7 +39,7 @@ esol_url = f"https://github.com/deepchem/deepchem/blob/{esol['revision']}/datase
 @app.get("/api/health")
 def health():
     return {"status": "healthy", "modelLoaded": True, "engine": source,
-            "checkpointSha256": checkpoint}
+            "checkpointSha256": checkpoint, "release": os.getenv("TRIBIONODE_RELEASE")}
 
 
 class PredictRequest(BaseModel):

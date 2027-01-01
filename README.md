@@ -86,9 +86,13 @@ The 1,128 rows yield 1,117 canonical isomeric SMILES with RDKit 2026.09.3. The l
 
 The UI and JSON compare the selected log10(mol/L) value with the Unified ESOL prediction. Concentrations in mg/mL equal 10 raised to logS times molecular mass in g/mol. The concentration gap is calculated after converting both values. See [backend documentation](backend/README.md) for the checkpoint and gate audit.
 
-## Deployment
+## Automatic deployment
 
-Deploy the repository root using `vercel.json`. Vercel production uses the [encrypted Unified model and a server-side key](backend/README.md#production-deployment). The frontend and backend are separate services. Production sends predictions to the same origin at `/api/predict`. Check `/api/health` and the Paracetamol and Piperonal examples after release. Hosting only `dist/` omits inference. The site may query PubChem for compound names.
+Each push to `main` runs [Deploy TriBioNode](.github/workflows/deploy.yml). GitHub Actions verifies the encrypted graphs and schema before uploading the checkout. Vercel builds the frontend and FastAPI service together. After deployment, the job checks the public API for the exact commit, checkpoint, output names, gates and a reference paracetamol prediction. A failed post-deployment check marks the job failed. It does not roll back a live deployment.
+
+The Vercel OIDC policy `tribionode-main-production` trusts this repository's push workflow on `main` for the TriBioNode project. GitHub stores only the project and team IDs as Actions variables. Keep `TRIBIONODE_MODEL_KEY` in Vercel production. See [model release preparation](backend/README.md#production-deployment) before changing the checkpoint. Refresh `scripts/unified.sha256` and the reference prediction in `scripts/check_production.py` for a deliberately changed model.
+
+Production sends predictions to the same origin at `/api/predict`. Hosting only `dist/` omits inference. The site may query PubChem for compound names.
 
 ## Layout
 
